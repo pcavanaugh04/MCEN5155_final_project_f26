@@ -115,6 +115,18 @@ def generate_geometry(n_beams,
                       connector_thickness,
                       export=False,
                       render=False):
+    """Wrapped generation function to allow for easy parameterization and calling from other scripts.
+    
+    Args:
+        n_beams (int): Number of beams (odd integer between 1 and 9)
+        beam_thickness (float): Thickness of beams (continuous variable between 0.3mm, constrained by number of beams)
+        n_springs (int): Number of springs in pattern (integer in multiples of 3, max number 24)
+        beam_arc_length (float): Arc length of one spring instance [deg] (continuous variable min 10 deg, max based on number of springs)
+        connector_thickness (float): Thickness of connectors (continuous variable between 0.3mm, beam thickness x*2)
+        export (bool, optional): Whether to export the generated geometry as a mesh. Defaults to False.
+        render (bool, optional): Whether to render the generated geometry. Defaults to False.   
+    """
+    
     # Generate fixed constraints
     root = pv.BBoxUnion()
     inner_id = 28  # ID of inner fixed ring [mm]
