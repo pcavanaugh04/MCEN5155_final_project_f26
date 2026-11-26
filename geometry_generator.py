@@ -81,7 +81,7 @@ def export_mesh(output_dir, node):
     high_generic_settings = pvc.SimulationCompilerSettings()
     high_generic_settings.output_directory = output_dir
     high_generic_settings.file_prefix = "ring_mesh_tet_high"
-    high_generic_settings.backend = pvc.SimulationBackend.GENERIC
+    high_generic_settings.backend = pvc.SimulationBackend.ABAQUS_INP
     high_generic_settings.mesh_kind = pvc.SimulationMeshKind.TET
     high_generic_settings.random_seed = 42
     # high_generic_settings.material_defs = materials
@@ -107,77 +107,105 @@ n_springs = 12  # Number of springs in pattern
 beam_arc_length = 25  # Arc length of one spring instance [deg]
 connector_thickness = 0.3
 
-# Generate fixed constraints
-root = pv.BBoxUnion()
-inner_id = 28  # ID of inner fixed ring [mm]
-inner_od = 31  # OD of inner fixed ring [mm]
-outer_id = 42  # ID of outer fixed ring [mm]
-outer_od = 45  # OD of outer fixed ring [mm]
-beam_arc_length = 25  # Arc length of one spring instance [deg]
-n_springs = 12  # Number of springs in pattern
-min_spring_spacing = 5  # Minimum spacing between adjacent edges of spring pattern [deg]
-plate_thickness = 1  # [mm]
-gap_width = outer_id - inner_od  # [mm]
-min_beam_spacing = 0.2  # [mm]
-inner_boundary = generate_annulus(28, 31, 1)
-outer_boundary = generate_annulus(42, 45, 1)
-root.add_child(inner_boundary)
-root.add_child(outer_boundary)
 
-# define base geometry for beam pattern (all values below are RADII)
-# Treat the fixed rings as virtual beams of beam_thickness, so their "centerlines" sit
-# beam_thickness/2 inside their faces. That way all n_beams+1 gaps (including the ones
-# against the fixed rings) have the same clear width, beam_spacing - beam_thickness.
-gap_center_bounds = (inner_od/2 - beam_thickness/2, outer_id/2 + beam_thickness/2)  # [mm] radii
-beam_spacing = (gap_center_bounds[1] - gap_center_bounds[0]) / (n_beams + 1)  # radial pitch [mm]
-print(f"Gap center bounds (radius): {gap_center_bounds}")
-print(f"beam spacing (radial pitch): {beam_spacing:0.3f}")
-# Centerline radii: index 0 = inner fixed ring, 1..n_beams = beam rings, n_beams+1 = outer fixed ring
-centerline_radii = [gap_center_bounds[0] + i*beam_spacing for i in range(n_beams + 2)]
-beam_ring_bounds = [(r - beam_thickness/2, r + beam_thickness/2) for r in centerline_radii[1:-1]]  # (ir, or)
+def generate_geometry(n_beams,
+                      beam_thickness,
+                      n_springs,
+                      beam_arc_length,
+                      connector_thickness,
+                      export=False,
+                      render=False):
+    # Generate fixed constraints
+    root = pv.BBoxUnion()
+    inner_id = 28  # ID of inner fixed ring [mm]
+    inner_od = 31  # OD of inner fixed ring [mm]
+    outer_id = 42  # ID of outer fixed ring [mm]
+    outer_od = 45  # OD of outer fixed ring [mm]
+    min_spring_spacing = 5  # Minimum spacing between adjacent edges of spring pattern [deg]
+    plate_thickness = 1  # [mm]
+    gap_width = outer_id - inner_od  # [mm]
+    min_beam_spacing = 0.2  # [mm]
+    inner_boundary = generate_annulus(inner_id, inner_od, plate_thickness)
+    outer_boundary = generate_annulus(outer_id, outer_od, plate_thickness)
+    root.add_child(inner_boundary)
+    root.add_child(outer_boundary)
 
-pattern_spacing_deg = 360 / n_springs
+    # define base geometry for beam pattern (all values below are RADII)
+    # Treat the fixed rings as virtual beams of beam_thickness, so their "centerlines" sit
+    # beam_thickness/2 inside their faces. That way all n_beams+1 gaps (including the ones
+    # against the fixed rings) have the same clear width, beam_spacing - beam_thickness.
+    gap_center_bounds = (inner_od/2 - beam_thickness/2, outer_id/2 + beam_thickness/2)  # [mm] radii
+    beam_spacing = (gap_center_bounds[1] - gap_center_bounds[0]) / (n_beams + 1)  # radial pitch [mm]
+    print(f"Gap center bounds (radius): {gap_center_bounds}")
+    print(f"beam spacing (radial pitch): {beam_spacing:0.3f}")
+    # Centerline radii: index 0 = inner fixed ring, 1..n_beams = beam rings, n_beams+1 = outer fixed ring
+    centerline_radii = [gap_center_bounds[0] + i*beam_spacing for i in range(n_beams + 2)]
+    beam_ring_bounds = [(r - beam_thickness/2, r + beam_thickness/2) for r in centerline_radii[1:-1]]  # (ir, or)
+
+    pattern_spacing_deg = 360 / n_springs
 
 
-# Check if thickness/n beams combo is valid
-if beam_spacing < (beam_thickness + min_beam_spacing):
-    print("ERROR: Beam thickness and spacing create invalid geometry combo!!!!")
+    # Check if thickness/n beams combo is valid
+    if beam_spacing < (beam_thickness + min_beam_spacing):
+        print("ERROR: Beam thickness and spacing create invalid geometry combo!!!!")
+        return
 
-# Check if arc_length/n_springs combo is valid
-if min_spring_spacing > (pattern_spacing_deg - beam_arc_length):
-    print("ERROR: Arc length and spring spacing create invalid geometry combo!!!!")
+    # Check if arc_length/n_springs combo is valid
+    if min_spring_spacing > (pattern_spacing_deg - beam_arc_length):
+        print("ERROR: Arc length and spring spacing create invalid geometry combo!!!!")
+        return
+    # =====================================================
+    # Generate spring pattern seed
+    # =====================================================
+    seed = pv.BBoxUnion()
+    # Generate beam ring geometry
+    for ir, outr in beam_ring_bounds:
+        new_ring = generate_annulus(2*ir, 2*outr, plate_thickness)  # generate_annulus takes diameters
+        seed.add_child(new_ring)
 
-# =====================================================
-# Generate spring pattern seed
-# =====================================================
-seed = pv.BBoxUnion()
-# Generate beam ring geometry
-for ir, outr in beam_ring_bounds:
-    new_ring = generate_annulus(2*ir, 2*outr, plate_thickness)  # generate_annulus takes diameters
-    seed.add_child(new_ring)
+    # Genereate preserve region for ring slice
+    slice_side_length = (outer_id / 2) / math.cos(math.radians(beam_arc_length) / 2)  # chord clears outer_id
+    preserve = generate_preserve_slice(slice_side_length, beam_arc_length, plate_thickness)
+    seed = pv.Intersection(seed, preserve)
 
-# Genereate preserve region for ring slice
-slice_side_length = (outer_id / 2) / math.cos(math.radians(beam_arc_length) / 2)  # chord clears outer_id
-preserve = generate_preserve_slice(slice_side_length, beam_arc_length, plate_thickness)
-seed = pv.Intersection(seed, preserve)
+    # Generate beam connectors: one per gap, centerline to centerline, alternating sides
+    # starting on the left (+Y / CCW cut face) at the inner fixed ring. n_beams is odd, so
+    # there are an even number of connectors and the last one (to the outer ring) is on the right.
+    seed_union = pv.BBoxUnion()
+    seed_union.add_child(seed)
+    for i in range(n_beams + 1):
+        side = 1 if i % 2 == 0 else -1  # +1 = left (+Y face), -1 = right (-Y face)
+        connector = generate_connector(centerline_radii[i], beam_spacing, connector_thickness,
+                                    plate_thickness, side * beam_arc_length / 2)
+        seed_union.add_child(connector)
+    seed = seed_union
 
-# Generate beam connectors: one per gap, centerline to centerline, alternating sides
-# starting on the left (+Y / CCW cut face) at the inner fixed ring. n_beams is odd, so
-# there are an even number of connectors and the last one (to the outer ring) is on the right.
-seed_union = pv.BBoxUnion()
-seed_union.add_child(seed)
-for i in range(n_beams + 1):
-    side = 1 if i % 2 == 0 else -1  # +1 = left (+Y face), -1 = right (-Y face)
-    connector = generate_connector(centerline_radii[i], beam_spacing, connector_thickness,
-                                   plate_thickness, side * beam_arc_length / 2)
-    seed_union.add_child(connector)
-seed = seed_union
+    # perform circular pattern
+    seed = circular_pattern(seed, n_springs)
 
-# perform circular pattern
-seed = circular_pattern(seed, n_springs)
+    root.add_child(seed)
 
-root.add_child(seed)
+    if export:
+        export_mesh("C:/Users/patri/GitRepos/MCEN5155_final_project_f26/meshes", root)
 
-export_mesh("C:/Users/patri/GitRepos/MCEN5155_final_project_f26/meshes", root)
-viz.Render(root)
+    if render:
+        viz.Render(root)
 
+    return root
+
+if __name__ == "__main__":
+    # Specify input design parameters
+    n_beams = 5
+    beam_thickness = 0.5
+    n_springs = 6  # Number of springs in pattern
+    beam_arc_length = 50  # Arc length of one spring instance [deg]
+    connector_thickness = 0.6
+
+    generate_geometry(n_beams,
+                      beam_thickness,
+                      n_springs,
+                      beam_arc_length,
+                      connector_thickness,
+                      export=False,
+                      render=True)
+    
