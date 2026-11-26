@@ -1,0 +1,183 @@
+# Geometry generator
+# generate a computational mesh based on input design parameters 
+"""
+Generate a geometry based on the following input parameters:
+- Number of beams: (Odd integer between 1 and 9)
+- Beam Thickness: (continuous variable between 0.3mm, constrained by number of beams. Genetic alg
+                    selects based on increments of 0.2mm)
+- Number of springs (Integer in multiples of 3, max number 24)
+- Arc Length (continuous variable min 10 deg, max based on number of springs)
+- connector thickness - (continous variable betweek 0.3mm, beam thickness x*2)
+
+Creation scheme:
+
+Evaluate boundaries for parameters, determine if combination is invalid
+Generate geometry
+Export as mesh - need sim team to do a mesh refinement study
+
+Eventually this script will need to be callable with proper input/output formats. I'll let claude do that 
+once the structure is in place
+
+"""
+
+import math
+import pyvcad as pv
+import pyvcad_rendering as viz
+import pyvcad_compilers as pvc
+
+def generate_annulus(id: float, od: float, thickness): 
+    # generate a circular annulus of specified ID and OD and thickness
+    center = pv.Vec3(0, 0, 0)
+    pos_circle = pv.Cylinder(center, od/2, thickness)
+    neg_circle = pv.Cylinder(center, id/2, thickness)
+    diff = pv.Difference(pos_circle, neg_circle)
+    return(diff)
+
+def generate_preserve_slice(side_length: float, opening_angle: float, thickness: float):
+    # Generate an isosceles triangular prism: apex at the origin, two equal sides of
+    # length side_length separated by opening_angle [deg], bisected by the +X axis.
+    # Extruded symmetrically about z=0 to match pv.Cylinder (which is centered in z).
+    # NOTE: the far edge is a chord, so it only fully covers radius r if
+    #       side_length >= r / cos(opening_angle/2)
+    half = math.radians(opening_angle) / 2
+    x = side_length * math.cos(half)
+    y = side_length * math.sin(half)
+    verts = [pv.Vec3(0, 0, 0), pv.Vec3(x, -y, 0), pv.Vec3(x, y, 0)]  # CCW -> +Z normal
+    return pv.PolygonExtrude(verts, thickness, True)
+
+def translate_and_rotate(translation_vector: tuple=(0,0), rotation_vector: tuple=(0,0), axis: tuple=None):
+    # Translate and rotate a node in the xy plane with speicfied vectors, if no rotation axis is provided,
+    # default to bbox center
+    pass
+
+def unpack_bbox(node) -> dict:
+    # Unpack the bbox for a node. Return the following properties as dict
+    # min_point
+    # max_point
+    # center
+    pass
+
+def generate_connector(r_start: float, length: float, width: float, thickness: float, face_angle: float):
+    # Generate a radial rectangular prism spanning r_start -> r_start + length, with one long
+    # face lying in the radial plane at face_angle [deg] (a cut face of the preserve slice).
+    # face_angle > 0 -> body sits on the CW side of that plane (inside a slice bisected by +X)
+    # face_angle < 0 -> body sits on the CCW side of that plane
+    # NOTE: pv.Rotate spins the child about its OWN center, and positive roll is clockwise
+    #       viewed from +Z. So: build at the origin, rotate by -face_angle (-> CCW by
+    #       face_angle), then translate the center to its final location.
+    th = math.radians(face_angle)
+    body_offset = -width/2 if face_angle > 0 else width/2  # perpendicular offset from the face plane
+    r_mid = r_start + length/2
+    cx = r_mid*math.cos(th) - body_offset*math.sin(th)
+    cy = r_mid*math.sin(th) + body_offset*math.cos(th)
+    prism = pv.RectPrism(pv.Vec3(0, 0, 0), pv.Vec3(length, width, thickness))
+    return pv.Translate(cx, cy, 0, pv.Rotate(0, 0, -face_angle, prism))
+
+def circular_pattern(seed, n_instances, centerpoint=(0, 0, 0)):
+    # Pattern seed n_instances times evenly about the Z axis through centerpoint
+    return pv.PolarArray(n_instances, seed, pv.Vec3(0, 0, 1), pv.Vec3(*centerpoint))
+
+def export_mesh(output_dir, node):
+    high_generic_settings = pvc.SimulationCompilerSettings()
+    high_generic_settings.output_directory = output_dir
+    high_generic_settings.file_prefix = "ring_mesh_tet_high"
+    high_generic_settings.backend = pvc.SimulationBackend.GENERIC
+    high_generic_settings.mesh_kind = pvc.SimulationMeshKind.TET
+    high_generic_settings.random_seed = 42
+    # high_generic_settings.material_defs = materials
+
+    high_tet_settings = pvc.SimulationTetFixedMeshSettings()
+    high_tet_settings.facet_size = 0.2
+    high_tet_settings.facet_distance = 0.1
+    high_tet_settings.cell_size = 0.2
+    high_generic_settings.tet_fixed_settings = high_tet_settings
+
+    pvc.SimulationCompiler(node, high_generic_settings).compile()
+
+# room for more UDFs
+
+# ===================================================
+# TODO: Input structure for design parameters
+# ===================================================
+
+# Specify input design parameters
+n_beams = 3
+beam_thickness = 0.5
+n_springs = 12  # Number of springs in pattern
+beam_arc_length = 25  # Arc length of one spring instance [deg]
+connector_thickness = 0.3
+
+# Generate fixed constraints
+root = pv.BBoxUnion()
+inner_id = 28  # ID of inner fixed ring [mm]
+inner_od = 31  # OD of inner fixed ring [mm]
+outer_id = 42  # ID of outer fixed ring [mm]
+outer_od = 45  # OD of outer fixed ring [mm]
+beam_arc_length = 25  # Arc length of one spring instance [deg]
+n_springs = 12  # Number of springs in pattern
+min_spring_spacing = 5  # Minimum spacing between adjacent edges of spring pattern [deg]
+plate_thickness = 1  # [mm]
+gap_width = outer_id - inner_od  # [mm]
+min_beam_spacing = 0.2  # [mm]
+inner_boundary = generate_annulus(28, 31, 1)
+outer_boundary = generate_annulus(42, 45, 1)
+root.add_child(inner_boundary)
+root.add_child(outer_boundary)
+
+# define base geometry for beam pattern (all values below are RADII)
+# Treat the fixed rings as virtual beams of beam_thickness, so their "centerlines" sit
+# beam_thickness/2 inside their faces. That way all n_beams+1 gaps (including the ones
+# against the fixed rings) have the same clear width, beam_spacing - beam_thickness.
+gap_center_bounds = (inner_od/2 - beam_thickness/2, outer_id/2 + beam_thickness/2)  # [mm] radii
+beam_spacing = (gap_center_bounds[1] - gap_center_bounds[0]) / (n_beams + 1)  # radial pitch [mm]
+print(f"Gap center bounds (radius): {gap_center_bounds}")
+print(f"beam spacing (radial pitch): {beam_spacing:0.3f}")
+# Centerline radii: index 0 = inner fixed ring, 1..n_beams = beam rings, n_beams+1 = outer fixed ring
+centerline_radii = [gap_center_bounds[0] + i*beam_spacing for i in range(n_beams + 2)]
+beam_ring_bounds = [(r - beam_thickness/2, r + beam_thickness/2) for r in centerline_radii[1:-1]]  # (ir, or)
+
+pattern_spacing_deg = 360 / n_springs
+
+
+# Check if thickness/n beams combo is valid
+if beam_spacing < (beam_thickness + min_beam_spacing):
+    print("ERROR: Beam thickness and spacing create invalid geometry combo!!!!")
+
+# Check if arc_length/n_springs combo is valid
+if min_spring_spacing > (pattern_spacing_deg - beam_arc_length):
+    print("ERROR: Arc length and spring spacing create invalid geometry combo!!!!")
+
+# =====================================================
+# Generate spring pattern seed
+# =====================================================
+seed = pv.BBoxUnion()
+# Generate beam ring geometry
+for ir, outr in beam_ring_bounds:
+    new_ring = generate_annulus(2*ir, 2*outr, plate_thickness)  # generate_annulus takes diameters
+    seed.add_child(new_ring)
+
+# Genereate preserve region for ring slice
+slice_side_length = (outer_id / 2) / math.cos(math.radians(beam_arc_length) / 2)  # chord clears outer_id
+preserve = generate_preserve_slice(slice_side_length, beam_arc_length, plate_thickness)
+seed = pv.Intersection(seed, preserve)
+
+# Generate beam connectors: one per gap, centerline to centerline, alternating sides
+# starting on the left (+Y / CCW cut face) at the inner fixed ring. n_beams is odd, so
+# there are an even number of connectors and the last one (to the outer ring) is on the right.
+seed_union = pv.BBoxUnion()
+seed_union.add_child(seed)
+for i in range(n_beams + 1):
+    side = 1 if i % 2 == 0 else -1  # +1 = left (+Y face), -1 = right (-Y face)
+    connector = generate_connector(centerline_radii[i], beam_spacing, connector_thickness,
+                                   plate_thickness, side * beam_arc_length / 2)
+    seed_union.add_child(connector)
+seed = seed_union
+
+# perform circular pattern
+seed = circular_pattern(seed, n_springs)
+
+root.add_child(seed)
+
+export_mesh("C:/Users/patri/GitRepos/MCEN5155_final_project_f26/meshes", root)
+viz.Render(root)
+
