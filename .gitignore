@@ -1,3 +1,5 @@
 /meshes
 /runs
 /Abaqus Automated Sim/run_001
+optimization/results/
+optimization/pipeline_runs/

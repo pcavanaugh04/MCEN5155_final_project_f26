@@ -5,6 +5,9 @@ name = "pypi"
 
 [packages]
 openvcad = "*"
+pymoo = "*"
+scipy = "*"
+matplotlib = "*"
 
 [dev-packages]
 

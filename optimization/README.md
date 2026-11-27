@@ -1,0 +1,131 @@
+# Flexure optimization
+
+This folder finds good flexure designs automatically. Every method scores designs the same way:
+
+```
+optimization method (nsga2 / ga / random / slsqp)
+  -> picks a design (n_springs, n_beams, beam_thickness, beam_arc_length, connector_thickness)
+  -> geometry check: same rules as geometry_generator.py (milliseconds; impossible designs stop here)
+  -> simulation: the fast beam model, or flexure_pipeline.py (VCAD -> mesh -> Abaqus)
+  -> scores: stress, S, cut length, actuator force, fatigue factor, natural frequency
+  -> back to the method
+```
+
+Every simulated design is saved in a file called `evaluations_<simulation>_<settings id>.jsonl`.
+Because of that:
+- the same design is never simulated twice,
+- if a run stops, running the same command again continues where it stopped,
+- a second method reuses the designs the first one already simulated.
+
+Only the raw simulation results are saved. Scores are worked out again every time, so changing the
+mirror mass, actuator force, weights or limits in `config.py` does not need any new simulations.
+
+## Files
+
+| File | What it does | Do you need to edit it? |
+| --- | --- | --- |
+| `config.py` | All settings: variables, objectives, weights, limits, fixed values | Yes, this is the main file to edit |
+| `run.py` | Start here: `python run.py <method>` | No |
+| `scoring.py` | Geometry check, scores, saving results, Pareto front | No |
+| `simulations.py` | Runs the beam model or the team's Abaqus pipeline | Only to add new results (e.g. tilt) |
+| `algorithms.py` | NSGA-II, GA, random search, SLSQP | Only to add a new method |
+| `results.py` | CSV files, plots and the summary | No |
+| `beam_model.py` | The fast beam finite element model | No |
+| `check_one_spring.py` | Shows that "one spring x formula" matches the whole ring | No |
+
+## Setup (once)
+
+This folder goes inside the team repository, next to `flexure_pipeline.py`. Then, in the repository folder:
+
+```
+py -3.12 -m pipenv install
+py -3.12 -m pipenv install pymoo scipy matplotlib
+```
+
+## How to run (from inside this folder)
+
+```
+py -3.12 -m pipenv run python run.py check                          # beam model: score the current design
+py -3.12 -m pipenv run python run.py check --simulation pipeline    # one real VCAD + Abaqus run
+py -3.12 -m pipenv run python run.py nsga2                          # search for the Pareto front
+py -3.12 -m pipenv run python run.py ga                             # single objective (weighted score)
+py -3.12 -m pipenv run python run.py random                         # random designs (baseline)
+py -3.12 -m pipenv run python run.py slsqp                          # gradient method
+```
+
+Add `--simulation pipeline` to any command to use Abaqus instead of the beam model (or change
+`SIMULATION` in `config.py`). Add `--name my_run` to choose the name of the results folder.
+
+Each run saves a folder in `results/`:
+- `summary.txt`: counts, the current design, the best designs
+- `pareto_designs.csv`: the best trade-off designs (open in Excel)
+- `all_evaluations.csv`: every design the run looked at, with errors
+- `pareto_front.png`: stress vs S, colored by cut length; the current design is the red star
+- `convergence.png`: how the run improved over time
+
+## How the Abaqus pipeline is connected
+
+`simulations.PipelineSimulation` imports `flexure_pipeline.py` from the folder above and calls
+`run_pipeline(DesignParams(...), SimSettings(...), workdir=...)` once per design, each in its own
+folder under `pipeline_runs/`. Material, ring sizes and the 80 um stroke come from `FIXED` in
+`config.py`. Other `SimSettings` (mesh size, node limit) go in `PIPELINE["sim_settings"]`.
+With the full Abaqus license, raise `max_nodes` there.
+
+What happens to each pipeline result:
+
+| Pipeline says | We record | Next run |
+| --- | --- | --- |
+| `success` | `ok` | reused |
+| `invalid_geometry` | `invalid_geometry` | reused (never run again) |
+| `mesh_failed` or `invalid_mesh` | `mesh_failed` | reused, until the mesh settings change |
+| `solver_failed` | `failed` | run again (maybe the license was busy) |
+| `success`, but more than 2 % of the mesh was dropped | `mesh_failed` | reused, until the mesh settings change |
+
+About the last row: with the Learning Edition's node limit, a coarse mesh can cut through a thin beam.
+The pipeline removes the loose piece and still says "success". A spring with part of it missing gives
+wrong scores, so we reject it (`max_dropped_fraction` in `config.py`).
+
+Folders of failed runs are kept so you can look at them. Folders of successful runs are deleted to save space.
+
+What the pipeline does not give us yet:
+- **Tilt stiffness.** S only covers sideways motion. Two more load cases (rotating the reference point
+  about the two in-plane axes) and reading `UR` and `RM` in `abaqus_odb_reader.py` would add it.
+- **Exact cut length.** We estimate it from the design variables (`estimate_cut_length_and_mass`).
+- **Natural frequency.** We estimate it from the stiffness and the mirror mass. In the beam model the
+  estimate is within about 0.3 % of a full vibration analysis.
+
+## Objectives and weights
+
+- **NSGA-II does not use weights.** It finds all the best trade-offs (the Pareto front). Weights are
+  only used by `ga` and `slsqp`, and to pick one design from the front at the end.
+- **Raw scores cannot simply be added.** Stress is about 70 (MPa), S about 2, cut length about 700 (mm).
+  So each score is divided by the current design's score first. The weighted score is
+  `J = sum of weight x score / (current design's score)`, with a minus sign for scores we maximize.
+  The current design has J = 1, and lower is better.
+- **S has no upper limit**, so it can take over J. Give it a smaller weight or add a limit.
+- **Must-have requirements are constraints, not weights:** actuator force, natural frequency, fatigue.
+
+## Time
+
+Time = new simulations x seconds per simulation. `run.py` prints an estimate. At about 1 minute per
+design, NSGA-II with 24 x 20 = 480 designs takes about 8 hours. Designs rejected by the geometry check,
+and designs simulated before, cost nothing. Try settings with the beam model first (seconds), then use
+the pipeline for the real search. `MAX_NEW_EVALUATIONS` stops a run that would take too long.
+
+## Things to know
+
+- **Frequency vs. actuator force.** With a 5 g mirror, the current design's first frequency is only about
+  630 Hz. Reaching 1.5 kHz needs about 35 N to push the mirror 80 um. Check this with the real numbers.
+- **Most combinations cannot be built.** Only about 7 % of the grid passes the geometry check
+  (e.g. with 24 springs the arc can only be 10 degrees). The current design is exactly on the 5 degree
+  limit between springs.
+- **The beam model ignores connector_thickness**, so designs that differ only in it score the same there.
+- **SLSQP** moves the continuous variables smoothly, then rounds them onto the grid (checking the nearby
+  grid designs to keep one that passes). Only grid designs are reported.
+- To start fresh, delete the `evaluations_*.jsonl` files.
+
+## Adding a method
+
+- Another pymoo algorithm: copy `run_with_pymoo` in `algorithms.py` and swap in the new algorithm.
+- Anything else: write a function `my_method(ev, cfg, log)` that calls `ev.evaluate(design)` and returns
+  `(convergence, label)`, then add it to `ALGORITHMS` at the bottom of `algorithms.py`.
