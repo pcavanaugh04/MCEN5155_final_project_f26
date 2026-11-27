@@ -21,6 +21,7 @@ once the structure is in place
 """
 
 import math
+import os
 import pyvcad as pv
 import pyvcad_rendering as viz
 import pyvcad_compilers as pvc
@@ -77,22 +78,32 @@ def circular_pattern(seed, n_instances, centerpoint=(0, 0, 0)):
     # Pattern seed n_instances times evenly about the Z axis through centerpoint
     return pv.PolarArray(n_instances, seed, pv.Vec3(0, 0, 1), pv.Vec3(*centerpoint))
 
-def export_mesh(output_dir, node):
+def export_mesh(output_dir, node, file_prefix="ring_mesh_tet_high",
+                mesh_size=0.2, facet_distance=None):
+    """Export node as a C3D4 tet mesh in Abaqus .inp format.
+
+    mesh_size sets both the surface facet size and the volume cell size [mm].
+    facet_distance (surface approximation error) defaults to mesh_size/2.
+    Returns (inp_path, node_count, element_count).
+    """
     high_generic_settings = pvc.SimulationCompilerSettings()
-    high_generic_settings.output_directory = output_dir
-    high_generic_settings.file_prefix = "ring_mesh_tet_high"
+    high_generic_settings.output_directory = str(output_dir)
+    high_generic_settings.file_prefix = file_prefix
     high_generic_settings.backend = pvc.SimulationBackend.ABAQUS_INP
     high_generic_settings.mesh_kind = pvc.SimulationMeshKind.TET
     high_generic_settings.random_seed = 42
     # high_generic_settings.material_defs = materials
 
     high_tet_settings = pvc.SimulationTetFixedMeshSettings()
-    high_tet_settings.facet_size = 0.2
-    high_tet_settings.facet_distance = 0.1
-    high_tet_settings.cell_size = 0.2
+    high_tet_settings.facet_size = mesh_size
+    high_tet_settings.facet_distance = facet_distance if facet_distance is not None else mesh_size / 2
+    high_tet_settings.cell_size = mesh_size
     high_generic_settings.tet_fixed_settings = high_tet_settings
 
-    pvc.SimulationCompiler(node, high_generic_settings).compile()
+    compiler = pvc.SimulationCompiler(node, high_generic_settings)
+    compiler.compile()
+    inp_path = os.path.join(str(output_dir), file_prefix + ".inp")
+    return inp_path, compiler.node_count(), compiler.element_count()
 
 # room for more UDFs
 
@@ -114,7 +125,8 @@ def generate_geometry(n_beams,
                       beam_arc_length,
                       connector_thickness,
                       export=False,
-                      render=False):
+                      render=False,
+                      seed_only=False):
     """Wrapped generation function to allow for easy parameterization and calling from other scripts.
     
     Args:
@@ -124,7 +136,9 @@ def generate_geometry(n_beams,
         beam_arc_length (float): Arc length of one spring instance [deg] (continuous variable min 10 deg, max based on number of springs)
         connector_thickness (float): Thickness of connectors (continuous variable between 0.3mm, beam thickness x*2)
         export (bool, optional): Whether to export the generated geometry as a mesh. Defaults to False.
-        render (bool, optional): Whether to render the generated geometry. Defaults to False.   
+        render (bool, optional): Whether to render the generated geometry. Defaults to False.
+        seed_only (bool, optional): Return only one unpatterned spring (connectors include the stubs
+            that extend into the fixed rings), without the fixed rings. Defaults to False.
     """
     
     # Generate fixed constraints
@@ -191,6 +205,12 @@ def generate_geometry(n_beams,
                                     plate_thickness, side * beam_arc_length / 2)
         seed_union.add_child(connector)
     seed = seed_union
+
+    if seed_only:
+        # Single unpatterned spring (no fixed rings) for the single-spring simulation model
+        if render:
+            viz.Render(seed)
+        return seed
 
     # perform circular pattern
     seed = circular_pattern(seed, n_springs)

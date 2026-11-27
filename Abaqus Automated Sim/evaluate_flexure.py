@@ -1,4 +1,11 @@
-"""Evaluate an OpenVCAD flexure STEP solid using Abaqus/CAE (2026LE).
+"""DEPRECATED - use flexure_pipeline.py / pipeline_demo.py in the repo root instead.
+
+The pipeline now takes geometry only from the VCAD tet-mesh exporter (pyvcad cannot write
+STEP) and writes the Abaqus input directly, without Abaqus/CAE. The material, boundary
+conditions, imposed displacements, node budget and fitness metrics below were carried over
+to flexure_pipeline.SimSettings unchanged. Kept for reference only.
+
+Evaluate an OpenVCAD flexure STEP solid using Abaqus/CAE (2026LE).
 
 Coordinate system:
     X = axial direction / plate thickness (approximately 0 to 1 mm)
