@@ -55,9 +55,8 @@ def random_search(ev, cfg, log):
     try:
         while done < n_total:
             batch = min(10, n_total - done)
-            for _ in range(batch):
-                positions = rng.integers(ev.space.lower, ev.space.upper + 1)
-                ev.evaluate(ev.space.to_design(positions), tag="random")
+            designs = [ev.space.to_design(rng.integers(ev.space.lower, ev.space.upper + 1)) for _ in range(batch)]
+            ev.evaluate_many(designs, tag="random")
             done += batch
             best = best_weighted_score(ev)
             log(f"  random: {done}/{n_total} designs, best weighted score J = {best}")
@@ -215,8 +214,9 @@ def run_with_pymoo(ev, cfg, log, method, warm_start=True):
             F_rows = []
             G_rows = []
             ev.context = {"generation": self.generation + 1}   # saved with new records (dashboard)
-            for positions in X:
-                record = ev.evaluate(ev.space.to_design(positions), tag=method)
+            # the whole generation at once, so new designs can be simulated in parallel
+            records = ev.evaluate_many([ev.space.to_design(positions) for positions in X], tag=method)
+            for record in records:
                 if single_objective:
                     F_rows.append([record["J"]])
                 else:

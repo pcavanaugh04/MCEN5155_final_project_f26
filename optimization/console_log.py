@@ -62,10 +62,17 @@ class TimestampedStream:
         return getattr(self.stream, name)
 
 
-def install():
-    """Start stamping console output (safe to call more than once)."""
+def start_time():
+    """When install() was called (None if it was not)."""
+    return _state["start"]
+
+
+def install(start=None):
+    """Start stamping console output (safe to call more than once). start: the time the run
+    began, so worker processes show the same elapsed time as the main process."""
     if isinstance(sys.stdout, TimestampedStream):
         return
-    _state["start"] = _state["last"] = time.time()
+    _state["start"] = start or time.time()
+    _state["last"] = time.time()
     sys.stdout = TimestampedStream(sys.stdout)
     sys.stderr = TimestampedStream(sys.stderr)

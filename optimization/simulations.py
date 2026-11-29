@@ -115,6 +115,7 @@ class PipelineSimulation:
     def __init__(self, settings, fixed, config_folder):
         self.settings = settings
         self.fixed = fixed
+        self.config_folder = config_folder
 
         # import flexure_pipeline.py from the team's folder
         repo = os.path.abspath(os.path.join(config_folder, settings["repo_folder"]))
@@ -146,13 +147,64 @@ class PipelineSimulation:
         self.settings_id = settings_id(self.sim_settings)
 
     def new_folder(self):
-        """Make an empty folder eval_000001, eval_000002, ... for the next design."""
+        """Make an empty folder eval_000001, eval_000002, ... for the next design. Safe when
+        several worker processes make folders at the same time (makedirs fails if it exists)."""
         while True:
             self.run_number += 1
             folder = os.path.join(self.run_folder, f"eval_{self.run_number:06d}")
-            if not os.path.exists(folder):
+            try:
                 os.makedirs(folder)
                 return folder
+            except FileExistsError:
+                continue
+
+    # ---- reusing single-spring results -------------------------------------------------------
+    def share_key(self, design):
+        """Designs with the same share key give the same simulation. With the single-spring
+        model only one spring is meshed and solved; n_springs just multiplies the stiffness
+        (flexure_pipeline: k = n x k_spring), so the spring's shape is the key."""
+        if self.sim_settings.get("model", "single_spring") != "single_spring":
+            return None
+        return ("spring", design["n_beams"], design["beam_thickness"],
+                design["beam_arc_length"], design["connector_thickness"])
+
+    def reuse(self, design, records):
+        """Results for design from an earlier simulation of the same spring (another
+        n_springs), or None. Stiffness scales with n_springs; stress and S do not change; cut
+        length and mass are worked out for this design. Exact for the single-spring model."""
+        key = self.share_key(design)
+        if key is None:
+            return None
+        for record in records:
+            if record["status"] not in ("ok", "mesh_failed") or self.share_key(record["design"]) != key:
+                continue
+            raw = dict(record["raw"])
+            raw["reused_from"] = record["key"]
+            raw["elapsed_s"] = 0.0
+            raw["run_folder"] = None
+            if record["status"] == "ok":
+                factor = design["n_springs"] / record["design"]["n_springs"]
+                for name in ("k_axial", "k_lateral", "k_tilt"):
+                    if raw.get(name) is not None:
+                        raw[name] *= factor
+                raw["cut_length_mm"], raw["spring_mass_kg"] = estimate_cut_length_and_mass(design, self.fixed)
+            return raw
+        return None
+
+    # ---- several designs at once (PARALLEL_JOBS) ----------------------------------------------
+    def make_pool(self, jobs):
+        """Worker processes that each run the pipeline for one design at a time. Processes, not
+        threads, so VCAD meshing and Abaqus of different designs really run side by side."""
+        from concurrent.futures import ProcessPoolExecutor
+        import console_log
+        print(f"Running up to {jobs} designs at the same time (PARALLEL_JOBS = {jobs}; each Abaqus job "
+              f"uses about 5 license tokens).", flush=True)
+        return ProcessPoolExecutor(max_workers=jobs, initializer=_worker_start,
+                                   initargs=(self.settings, self.fixed, self.config_folder,
+                                             console_log.start_time()))
+
+    def submit(self, pool, design):
+        return pool.submit(_worker_run, design)
 
     def run(self, design):
         """Simulate one design. If Abaqus cannot get a license, wait and try again every
@@ -232,6 +284,23 @@ class PipelineSimulation:
             shutil.rmtree(folder, ignore_errors=True)
             output["run_folder"] = None
         return output
+
+
+# Worker processes for PARALLEL_JOBS: each makes its own PipelineSimulation once, then runs
+# designs one at a time (including the license wait-and-retry). Module-level functions so the
+# process pool can start them on Windows.
+_worker_simulation = None
+
+
+def _worker_start(settings, fixed, config_folder, start_time):
+    import console_log
+    console_log.install(start=start_time)     # same time stamps as the main process
+    global _worker_simulation
+    _worker_simulation = PipelineSimulation(settings, fixed, config_folder)
+
+
+def _worker_run(design):
+    return _worker_simulation.run(design)
 
 
 def make_simulation(cfg, name, config_folder):

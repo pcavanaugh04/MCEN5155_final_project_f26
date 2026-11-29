@@ -170,7 +170,13 @@ def allowed_range(name, design, fixed=FIXED):
 # 7. Algorithm settings
 SEED = 1                        # same seed = same random numbers = same results
 MAX_NEW_EVALUATIONS = 2000      # stop a run after this many new simulations
-MAX_FAILURES_IN_A_ROW = 5       # stop a run when this many simulations in a row fail (tools
+# Designs simulated at the same time (Abaqus pipeline only; the beam model is fast anyway).
+# Each Abaqus job uses about 5 license tokens of the group's shared pool (72 "standard"
+# tokens), so 4 jobs use ~20. Check free tokens with:
+#   abaqus licensing lmstat -c 27000@128.138.222.38 -f standard
+# 1 = one at a time. Results are the same either way; only the order of the log lines changes.
+PARALLEL_JOBS = 4
+MAX_FAILURES_IN_A_ROW = 5      # stop a run when this many simulations in a row fail (tools
                                 # broken, not the designs); 0 = never stop. Run again to continue.
 # Stop Windows from sleeping during a run (display=True also keeps the screen on, which
 # laptops with Modern Standby need: they sleep as soon as the screen turns off).

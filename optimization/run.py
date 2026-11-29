@@ -165,6 +165,8 @@ def main():
     except ImportError as error:
         print(f"\nA package is missing: {error}. Install it, e.g.: pipenv install pymoo")
         return
+    finally:
+        ev.close()                # stop the PARALLEL_JOBS worker processes, if any
     print(f"\nRun time: {(time.time() - start) / 60:.1f} minutes")
     save_results(ev, folder, convergence, label, f"{args.method} with the {simulation_name} simulation")
 

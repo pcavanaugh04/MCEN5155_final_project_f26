@@ -92,6 +92,32 @@ thickness as fractions of their buildable ranges, so no design is rejected by th
 check. In the same test it did not help, because rejected designs cost no simulation time;
 see the note in `config.py`.
 
+## Speed
+
+Where the time goes for one typical design (about 100k nodes, 0.1 mm quadratic mesh, ~80 s):
+Abaqus about 75 % (most of it start-up and pre-processing; the equation solver is ~16 s),
+VCAD meshing about 18 %, reading the results file about 6 %, Python under 1 %.
+
+Two things make runs faster:
+
+- **Reusing single springs.** The single-spring model meshes and solves one spring and multiplies
+  its stiffness by `n_springs`, so the same spring with a different `n_springs` gives the same
+  simulation. Such designs are not simulated again: their results are worked out from the earlier
+  one (stiffness x n_springs ratio; stress and S unchanged; cut length and mass for the new design).
+  This is exact (checked against 65 Abaqus results) and saved about 30 % of the simulations of the
+  first long run. Reused designs show `reused_from` in the results file.
+- **Several designs at once** (`PARALLEL_JOBS` in `config.py`, default 4). The new designs of a
+  generation are simulated side by side in separate worker processes, each in its own folder.
+  Results are identical to one at a time; only the order of the log lines changes. Each Abaqus job
+  uses about 5 license tokens from the group's shared pool, so check what is free first:
+
+  ```
+  abaqus licensing lmstat -c 27000@128.138.222.38 -f standard
+  ```
+
+  `Users of standard: (Total of 72 licenses issued; Total of N licenses in use)` shows the tokens
+  in use right now. Set `PARALLEL_JOBS = 1` to go back to one at a time.
+
 ## Long unattended runs
 
 Three safeguards so a night of running is not lost (settings in `config.py`):
