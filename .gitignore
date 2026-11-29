@@ -7,3 +7,4 @@ optimization/pipeline_runs/
 /optimization/__pycache__
 
 optimization/renders/
+*.jsonl
