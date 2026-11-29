@@ -30,6 +30,13 @@ class BudgetReached(Exception):
     """Raised when a run has done MAX_NEW_EVALUATIONS new simulations."""
 
 
+class StopRun(BudgetReached):
+    """Raised to end a run cleanly (results so far are saved) when continuing would only
+    record failures: the Abaqus license stayed unavailable, or too many designs in a row
+    failed. The algorithms handle it like BudgetReached. The design being simulated is not
+    recorded, so it is simulated again next time."""
+
+
 class DesignGrid:
     """Every variable can only take the values low, low + step, ..., high.
     The algorithms work with whole-number positions on this grid (0, 1, 2, ...),
@@ -151,6 +158,9 @@ class Evaluator:
         self.results_file = results_file
         self.log = log
         self.grid = DesignGrid(cfg.VARIABLES)
+        # what the genetic algorithms search (the grid, or fractions of the buildable ranges)
+        from search_space import make_search_space
+        self.space = make_search_space(cfg, self.grid)
         self.records = {}          # every design we know about: key -> record
         self.keys_this_run = []    # designs looked at in this run, in order
         self.n_new = 0             # new simulations in this run
@@ -160,6 +170,7 @@ class Evaluator:
         # generations apart. The algorithms set context (e.g. {"generation": 3}).
         self.run_id = time.strftime("%Y%m%d_%H%M%S")
         self.context = {}
+        self.failures_in_a_row = 0   # simulations that failed one after another (see evaluate)
         self.load_old_results()
 
     def make_key(self, design):
@@ -195,8 +206,25 @@ class Evaluator:
             self.n_new += 1
             self.records[key] = self.simulate(design, key, tag)
             self.save_record(self.records[key])
+            self.count_failures(self.records[key])
         self.keys_this_run.append(key)
         return self.score(self.records[key])
+
+    def count_failures(self, record):
+        """Stop the run after MAX_FAILURES_IN_A_ROW simulations in a row failed. One failure
+        is usually the design; many in a row usually means the tools are broken (Abaqus,
+        VCAD, disk full, ...). Every failure gets the worst score, so carrying on would steer
+        the algorithm away from good designs. Failed designs are simulated again next run."""
+        if record["status"] == "ok":
+            self.failures_in_a_row = 0
+        elif record["status"] in ("failed", "mesh_failed"):
+            self.failures_in_a_row += 1
+        # invalid_geometry never reaches the tools, so it does not count either way
+        limit = getattr(self.cfg, "MAX_FAILURES_IN_A_ROW", 0)
+        if limit and self.failures_in_a_row >= limit:
+            raise StopRun(f"{self.failures_in_a_row} simulations in a row failed (MAX_FAILURES_IN_A_ROW = "
+                          f"{limit}). Last error: {str(record['raw'].get('error', ''))[:300]}. "
+                          "Fix the problem and run the same command again to continue.")
 
     def evaluate_many(self, designs, tag=""):
         results = []
@@ -215,6 +243,9 @@ class Evaluator:
         else:
             try:
                 raw = self.simulation.run(design)
+            except StopRun:
+                self.n_new -= 1            # not simulated after all; nothing is recorded
+                raise
             except Exception as error:     # one bad design should never stop the whole run
                 raw = {"status": "failed", "error": f"{type(error).__name__}: {error}"}
         status = raw.get("status", "ok")

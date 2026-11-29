@@ -19,6 +19,7 @@ import math
 import os
 import shutil
 import sys
+import time
 
 import beam_model
 
@@ -108,6 +109,7 @@ class PipelineSimulation:
         "mesh_failed": "mesh_failed",             # not re-run unless the mesh settings change
         "invalid_mesh": "mesh_failed",
         "solver_failed": "failed",                # re-run next time
+        "license_unavailable": "license_unavailable",   # never recorded: run() waits and retries
     }
 
     def __init__(self, settings, fixed, config_folder):
@@ -153,6 +155,27 @@ class PipelineSimulation:
                 return folder
 
     def run(self, design):
+        """Simulate one design. If Abaqus cannot get a license, wait and try again every
+        license_retry_minutes, up to license_max_wait_hours, then stop the run (StopRun)."""
+        retry_s = 60 * self.settings.get("license_retry_minutes", 5)
+        max_wait_s = 3600 * self.settings.get("license_max_wait_hours", 2)
+        waited = 0.0
+        while True:
+            output = self.run_once(design)
+            if output["status"] != "license_unavailable":
+                return output
+            if waited >= max_wait_s:
+                from scoring import StopRun
+                raise StopRun(f"no Abaqus license for {waited / 3600:.1f} h (license_max_wait_hours = "
+                              f"{max_wait_s / 3600:g}). Check the VPN / license server, then run the same "
+                              f"command again to continue. Abaqus said: {output.get('error', '')[:200]}")
+            print(f"  ! Abaqus license not available (VPN or license server?). Waiting "
+                  f"{retry_s / 60:g} min, then trying the same design again "
+                  f"(waited {waited / 60:.1f} of {max_wait_s / 60:g} min).", flush=True)
+            time.sleep(retry_s)
+            waited += retry_s
+
+    def run_once(self, design):
         folder = self.new_folder()
         params = self.pipeline.DesignParams(
             n_beams=int(design["n_beams"]),
@@ -203,7 +226,9 @@ class PipelineSimulation:
 
         # delete the folder to save space, unless we want to keep it here for debugging or record-keeping
         keep = self.settings.get("keep_files", "failed")
-        if keep == "none" or (keep == "failed" and status == "ok"):
+        # license failures say nothing about the design, and a long wait would otherwise
+        # leave one large folder per retry
+        if keep == "none" or (keep == "failed" and status in ("ok", "license_unavailable")):
             shutil.rmtree(folder, ignore_errors=True)
             output["run_folder"] = None
         return output

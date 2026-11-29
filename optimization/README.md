@@ -35,6 +35,9 @@ mirror mass, actuator force, weights or limits in `config.py` does not need any 
 | `dashboard.py`, `dashboard.html` | Live Pareto-front viewer in the browser | No |
 | `animate_pareto.py` | GIF / MP4 of how the front developed, for slides | No |
 | `monitor_data.py` | Reads and scores a results file for the two above | No |
+| `search_space.py` | Optional search in fractions of the buildable ranges (`RELATIVE_VARIABLES`) | No |
+| `beam_warmup.py` | Fills the beam-model file with promising designs for the warm start | No |
+| `console_log.py`, `keep_awake.py` | Time stamps on console lines; no sleep during runs | No |
 
 ## Setup (once)
 
@@ -65,6 +68,49 @@ Each run saves a folder in `results/`:
 - `all_evaluations.csv`: every design the run looked at, with errors
 - `pareto_front.png`: stress vs S, colored by cut length; the current design is the red star
 - `convergence.png`: how the run improved over time
+
+## Finding feasible designs faster (warm start)
+
+Only about 7 % of the design grid can be built, and the constraints leave a narrow window of
+axial stiffness (with f1 >= 500 Hz, a 5 g mirror and a 12 N actuator: about 49 to 150 N/mm),
+so a random first generation is almost all infeasible. `WARM_START` in `config.py` fills the
+first generation of `nsga2` / `ga` with the best designs already known instead:
+
+1. designs already simulated in this results file (feasible ones by Pareto rank, then the
+   closest to feasible), then
+2. designs found by the fast beam model, with its stiffness scaled up to match Abaqus
+   (`beam_scale`). If there are not enough, a quick beam-model NSGA-II runs first (~20 s).
+
+Any places left are random. In a test on a stand-in for Abaqus (the beam model with scaled
+stiffness, 3 seeds), the warm start found about 6x more feasible designs by generation 5
+(67 vs 11) and a slightly better final front. It works best after the beam model has been
+tuned (`beam_scale`) against a few Abaqus results.
+
+`RELATIVE_VARIABLES` (off by default) searches arc length, beam thickness and connector
+thickness as fractions of their buildable ranges, so no design is rejected by the geometry
+check. In the same test it did not help, because rejected designs cost no simulation time;
+see the note in `config.py`.
+
+## Long unattended runs
+
+Three safeguards so a night of running is not lost (settings in `config.py`):
+
+- **The computer stays awake** (`KEEP_AWAKE`). Windows will not sleep from inactivity while
+  `run.py` runs. `display: True` also keeps the screen on, because laptops with Modern Standby
+  go to sleep as soon as the screen turns off. Closing the lid or choosing Sleep still sleeps
+  the computer, and a run is frozen (not failed) while it sleeps. Keep laptops plugged in.
+- **License problems wait instead of failing** (`PIPELINE["license_retry_minutes"]`,
+  `["license_max_wait_hours"]`). If Abaqus reports that no license is available (VPN dropped,
+  license server down), the design is not recorded as failed: the run prints
+  `Abaqus license not available ... Waiting`, tries the same design again every few minutes,
+  and if the license is still missing after the maximum wait, stops cleanly with the results
+  saved. Run the same command again once the license is back.
+- **Repeated failures stop the run** (`MAX_FAILURES_IN_A_ROW`, default 5). Every failed design
+  gets the worst score, so a broken tool chain would otherwise push the algorithm away from
+  good designs all night. Failed designs are simulated again on the next run.
+
+Every console line also shows the date and time, the time since the run started and the time
+since the previous line, e.g. `[2026-11-30 10:15:02 | +0:12:34 | +63.2s]`.
 
 ## Watching a run live (dashboard)
 

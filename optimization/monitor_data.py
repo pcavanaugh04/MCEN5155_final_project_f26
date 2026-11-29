@@ -36,10 +36,21 @@ def load_config(path):
     return cfg
 
 
-def results_files(folder):
-    """Every evaluations_*.jsonl in a folder, newest first."""
-    files = glob.glob(os.path.join(folder, "evaluations_*.jsonl"))
-    return sorted(files, key=os.path.getmtime, reverse=True)
+def is_beam_file(path):
+    return os.path.basename(path).startswith("evaluations_beam_")
+
+
+def results_files(folder, include_beam=True):
+    """evaluations_*.jsonl files in a folder: Abaqus pipeline files first (newest first), then
+    beam-model files. The beam files are rewritten by the warm start and beam_warmup.py, so
+    "newest" alone would often pick one. With include_beam=False they are left out, unless
+    there are no other files."""
+    files = sorted(glob.glob(os.path.join(folder, "evaluations_*.jsonl")), key=os.path.getmtime, reverse=True)
+    pipeline = [f for f in files if not is_beam_file(f)]
+    beam = [f for f in files if is_beam_file(f)]
+    if not include_beam and pipeline:
+        return pipeline
+    return pipeline + beam
 
 
 def _clean(value):

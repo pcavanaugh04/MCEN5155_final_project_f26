@@ -12,6 +12,8 @@ config.py for objectives; set it yourself with --x-goal / --y-goal for anything 
 
 Frames: one per generation for NSGA-II / GA runs (--by generation, the default when the file
 has generations), otherwise one per --step designs (--by evaluation).
+Uses the newest Abaqus pipeline results file by default and leaves out designs outside the
+current VARIABLES bounds (--include-outside keeps them).
 GIF needs nothing extra. MP4 needs ffmpeg on the PATH.
 """
 import argparse
@@ -51,6 +53,8 @@ def main():
     parser.add_argument("--all-front", action="store_true",
                         help="draw the front of all simulated designs, not only feasible ones")
     parser.add_argument("--hide-infeasible", action="store_true")
+    parser.add_argument("--include-outside", action="store_true",
+                        help="also show designs outside the current VARIABLES bounds")
     parser.add_argument("--fps", type=float, default=3)
     parser.add_argument("--hold", type=int, default=6, help="extra frames showing the final front")
     parser.add_argument("--dpi", type=int, default=150)
@@ -59,7 +63,7 @@ def main():
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    path = args.file or (results_files(args.dir) or [None])[0]
+    path = args.file or (results_files(args.dir, include_beam=False) or [None])[0]   # Abaqus first
     if not path:
         raise SystemExit(f"No evaluations_*.jsonl found in {args.dir}")
     if not os.path.isabs(path) and not os.path.exists(path):
@@ -79,7 +83,8 @@ def main():
     y_goal = args.y_goal or goals.get(y, "min")
 
     rows = [r for r in rows if (args.run is None or r["run_id"] == args.run)
-            and (args.tag is None or r["tag"] == args.tag or r["is_reference"])]
+            and (args.tag is None or r["tag"] == args.tag or r["is_reference"])
+            and (args.include_outside or r["on_grid"] or r["is_reference"])]
     if not rows:
         raise SystemExit("No designs match --run / --tag.")
     reference = next((r for r in rows if r["is_reference"] and r["status"] == "ok"), None)

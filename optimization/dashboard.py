@@ -3,6 +3,11 @@ dashboard.py (live Pareto-front viewer in the browser)
 
     python dashboard.py                      then open http://localhost:8050
     python dashboard.py --port 8060 --dir some/folder --config config.py --no-browser
+    python dashboard.py --show-beam          also list the beam-model results files
+
+Only Abaqus pipeline results files are listed by default (beam-model files are shown only
+when there are no others). Designs outside the current VARIABLES bounds (e.g. from before
+the bounds were changed) are hidden unless "outside bounds" is ticked.
 
 Start it in a second terminal while run.py is running (or any time afterwards). It reads the
 evaluations_*.jsonl results files, scores them with the settings in config.py and shows:
@@ -27,14 +32,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 class State:
-    def __init__(self, folder, config_path):
+    def __init__(self, folder, config_path, show_beam=False):
+        self.show_beam = show_beam
         self.folder = os.path.abspath(folder)
         self.config_path = os.path.abspath(config_path)
         self.lock = threading.Lock()
         self.cache = {}       # file name -> (version, payload)
 
     def files(self):
-        return [os.path.basename(f) for f in results_files(self.folder)]
+        return [os.path.basename(f) for f in results_files(self.folder, include_beam=self.show_beam)]
 
     def data(self, name, client_version):
         files = self.files()
@@ -101,9 +107,11 @@ def main():
     parser.add_argument("--config", default=os.path.join(HERE, "config.py"))
     parser.add_argument("--port", type=int, default=8050)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--show-beam", action="store_true",
+                        help="also list beam-model results files (hidden by default when Abaqus files exist)")
     args = parser.parse_args()
 
-    state = State(args.dir, args.config)
+    state = State(args.dir, args.config, show_beam=args.show_beam)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
     url = f"http://localhost:{args.port}"
     print(f"Dashboard: {url}   (results folder: {state.folder})   Ctrl+C to stop")

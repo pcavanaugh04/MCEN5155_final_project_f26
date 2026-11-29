@@ -277,13 +277,13 @@ def generate_geometry(n_beams,
 
 if __name__ == "__main__":
     # Specify input design parameters
-    n_beams = 5
-    beam_thickness = 0.5
-    n_springs = 6  # Number of springs in pattern
-    beam_arc_length = 50  # Arc length of one spring instance [deg]
-    connector_thickness = 0.6
+    n_beams = 7
+    beam_thickness = 0.3
+    n_springs = 18  # Number of springs in pattern
+    beam_arc_length = 10  # Arc length of one spring instance [deg]
+    connector_thickness = 0.5
 
     generate_geometry(n_beams, beam_thickness, n_springs,
                                     beam_arc_length, connector_thickness,
-                                    render=True, seed_only=True, export=True)
+                                    render=True, seed_only=False, export=False)
     

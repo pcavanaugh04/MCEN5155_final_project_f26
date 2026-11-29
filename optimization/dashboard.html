@@ -110,6 +110,7 @@
     <div class="row">
       <label class="check"><input type="checkbox" id="showInfeasible" checked> infeasible</label>
       <label class="check"><input type="checkbox" id="frontFeasible" checked> front from feasible only</label>
+      <label class="check" title="designs outside the current VARIABLES bounds in config.py, e.g. simulated before the bounds were changed"><input type="checkbox" id="showOutside"> outside bounds</label>
     </div></div>
 </div>
 
@@ -210,8 +211,9 @@ function plainSelect(sel, items, keep) {
 
 // ---------- filtering and Pareto logic ----------
 function filtered() {
-  const tag = $("tagSel").value, run = $("runSel").value;
-  return DATA.rows.filter(r => (tag === "all" || r.tag === tag || r.is_reference) && (run === "all" || r.run_id === run));
+  const tag = $("tagSel").value, run = $("runSel").value, outside = $("showOutside").checked;
+  return DATA.rows.filter(r => (tag === "all" || r.tag === tag || r.is_reference) && (run === "all" || r.run_id === run)
+                               && (outside || r.on_grid || r.is_reference));
 }
 function dominatedMask(points) {          // points: arrays, smaller is better
   const n = points.length, dom = new Array(n).fill(false);
@@ -341,13 +343,15 @@ function render() {
   }, {responsive: true, displaylogo: false,
       toImageButtonOptions: {format: "png", filename: "pareto_frame", scale: 2}});
 
-  // header counts (whole file), frame label, empty message
-  const all = DATA.rows;
+  // header counts (designs passing the filters), frame label, empty message
+  const all = rows;
+  const hiddenOutside = $("showOutside").checked ? 0 : DATA.rows.filter(r => !r.on_grid && !r.is_reference).length;
   const c = s => all.filter(r => r.status === s).length;
   $("counts").innerHTML = [
     ["designs", all.length], ["simulated ok", c("ok")], ["feasible", all.filter(r => r.feasible).length],
     ["geometry rejected", c("invalid_geometry")], ["mesh failed", c("mesh_failed")], ["failed", c("failed")],
-    ["Pareto now", paretoN.length]].map(([t, v]) => `<span class="chip">${t} <b>${v}</b></span>`).join("");
+    ["Pareto now", paretoN.length]].concat(hiddenOutside ? [["hidden (outside bounds)", hiddenOutside]] : [])
+    .map(([t, v]) => `<span class="chip">${t} <b>${v}</b></span>`).join("");
   const genTxt = last && last.generation != null ? ` · generation ${last.generation}` : "";
   $("frameLabel").textContent = `${frame} of ${n} designs${genTxt}`;
   const empty = $("empty");
@@ -498,8 +502,8 @@ $("playBtn").onclick = () => {
 $("slider").oninput = e => { stop(); frame = Number(e.target.value); $("follow").checked = frame >= filtered().length; render(); };
 $("follow").onchange = () => { if ($("follow").checked) { stop(); frame = filtered().length; render(); } };
 
-["colorSel", "tagSel", "runSel", "showInfeasible", "frontFeasible", "xGoal", "yGoal"].forEach(id => $(id).onchange = () => {
-  if (id === "tagSel" || id === "runSel") frame = filtered().length;
+["colorSel", "tagSel", "runSel", "showInfeasible", "frontFeasible", "showOutside", "xGoal", "yGoal"].forEach(id => $(id).onchange = () => {
+  if (id === "tagSel" || id === "runSel" || id === "showOutside") frame = filtered().length;
   render();
 });
 $("xSel").onchange = () => { syncGoal("x"); render(); };

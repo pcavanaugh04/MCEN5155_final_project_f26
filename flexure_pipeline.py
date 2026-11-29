@@ -56,8 +56,9 @@ Coordinate system (VCAD convention; the deprecated CAE script used X as axial):
 Units: N, mm, MPa.
 
 Every run writes <workdir>/results.json and returns the same dict. "status" is one of:
-    success | invalid_geometry | mesh_failed | invalid_mesh | solver_failed
-so an optimizer can penalize failures instead of crashing.
+    success | invalid_geometry | mesh_failed | invalid_mesh | solver_failed | license_unavailable
+so an optimizer can penalize failures instead of crashing. license_unavailable means Abaqus
+could not get a license (not the design's fault), so the design should be tried again later.
 """
 import json
 import math
@@ -343,6 +344,25 @@ def _run(cmd, cwd, timeout, log_path):
     return proc.returncode
 
 
+class LicenseUnavailable(RuntimeError):
+    """Abaqus could not check out a license (server down, VPN disconnected, all seats in use).
+    Not a problem with the design, so run_pipeline reports it as status "license_unavailable"."""
+
+
+def abaqus_error_lines(workdir: Path, job: str, log_path: Path, limit: int = 3) -> str:
+    """The first few error lines Abaqus wrote (console log, then .msg / .dat), as one string."""
+    found = []
+    for path in [log_path, workdir / f"{job}.msg", workdir / f"{job}.dat"]:
+        if path.exists():
+            for line in path.read_text(errors="ignore").splitlines():
+                text = line.strip()
+                if text.startswith(">>>"):
+                    continue                     # the command line _run() echoes, not Abaqus output
+                if ("error" in text.lower() or "license" in text.lower()) and text not in found:
+                    found.append(text)
+    return " | ".join(found[:limit])
+
+
 def run_abaqus(workdir: Path, job: str, s: SimSettings) -> dict:
     log_path = workdir / "abaqus_console.log"
     # Never read results left over from an earlier run in the same folder
@@ -355,7 +375,11 @@ def run_abaqus(workdir: Path, job: str, s: SimSettings) -> dict:
     sta = workdir / f"{job}.sta"
     sta_text = sta.read_text(errors="ignore") if sta.exists() else ""
     if rc != 0 or not odb.exists() or "COMPLETED SUCCESSFULLY" not in sta_text:
-        raise RuntimeError(f"Abaqus job failed (rc={rc}); see {job}.msg / {job}.dat / abaqus_console.log")
+        reason = abaqus_error_lines(workdir, job, log_path)
+        message = f"Abaqus job failed (rc={rc}): {reason or 'no error message found'}; see {job}.msg / {job}.dat / abaqus_console.log"
+        if "license" in reason.lower():
+            raise LicenseUnavailable(message)
+        raise RuntimeError(message)
 
     odb_json = workdir / "odb_results.json"
     rc = _run([s.abaqus_cmd, "python", str(ODB_READER), str(odb), str(odb_json)]
@@ -446,6 +470,8 @@ def run_pipeline(design: DesignParams, settings: SimSettings = None, workdir=Non
     except Exception as exc:
         results["status"] = {"geometry": "invalid_geometry", "mesh": "mesh_failed",
                              "mesh_check": "invalid_mesh", "solve": "solver_failed"}[stage]
+        if isinstance(exc, LicenseUnavailable):
+            results["status"] = "license_unavailable"
         results["error"] = str(exc)
         results["traceback"] = traceback.format_exc()
     finally:
