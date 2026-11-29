@@ -84,6 +84,14 @@
   table.list tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
   #error { display: none; margin: 12px 16px 0; padding: 10px 12px; border-radius: 8px;
            background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+  .renders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .renders figure { margin: 0; position: relative; background: #eef0f3; border-radius: 8px;   /* light in both themes: the part renders grey */
+                    aspect-ratio: 1 / 1; overflow: hidden; }
+  .renders img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+  .renders figcaption { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #5f6b7a; }
+  .renders .status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                     text-align: center; padding: 8px; font-size: 12px; color: #5f6b7a; }
+  .renders .note { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 0; }
   code { background: var(--chip); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; word-break: break-all; }
 </style>
 </head>
@@ -138,8 +146,12 @@
   </section>
 
   <aside class="card" id="details">
-    <h2>Design details</h2>
-    <p class="muted">Click a design in the plot or the table to see its parameters and results.</p>
+    <div id="detailsHead">
+      <h2>Design details</h2>
+      <p class="muted">Click a design in the plot or the table to see its geometry, parameters and results.</p>
+    </div>
+    <div id="renderBox"></div>
+    <div id="detailsBody"></div>
   </aside>
 
   <section class="card" id="tableCard">
@@ -383,8 +395,45 @@ function renderTable(pareto) {
     : "No feasible designs yet.";
 }
 
+// Geometry pictures (rendered by VCAD on the server the first time, then cached in renders/).
+// Only rebuilt when the selected design changes, so live updates do not reload them.
+function updateRenders(r) {
+  const box = $("renderBox");
+  const key = JSON.stringify(r.design);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  if (r.status === "invalid_geometry") {
+    box.innerHTML = `<div class="renders"><p class="note">Rejected by the geometry check, so there is no geometry to show.</p></div>`;
+    return;
+  }
+  const views = [["ring", "whole flexure"], ["spring", "one spring"]];
+  box.innerHTML = `<div class="renders">` + views.map(([view, caption]) => `
+      <figure data-view="${view}"><div class="status">Rendering…<br>(a few seconds the first time)</div>
+        <figcaption>${caption}</figcaption></figure>`).join("") + `</div>`;
+  views.forEach(([view]) => {
+    const url = `/api/render?view=${view}&design=${encodeURIComponent(key)}`;
+    const figure = box.querySelector(`figure[data-view="${view}"]`);
+    const img = new Image();
+    img.alt = `${view} view of design #${r.index}`;
+    img.title = "Open full size";
+    img.onload = () => {
+      if (box.dataset.key !== key) return;            // another design was selected meanwhile
+      figure.querySelector(".status")?.remove();
+      figure.prepend(img);
+      img.onclick = () => window.open(url, "_blank");
+    };
+    img.onerror = async () => {
+      if (box.dataset.key !== key) return;
+      let reason = "could not render";
+      try { reason = await (await fetch(url)).text(); } catch (e) {}
+      const status = figure.querySelector(".status");
+      if (status) status.textContent = `No picture: ${reason}`;
+    };
+    img.src = url;
+  });
+}
+
 function renderDetails() {
-  const box = $("details");
   const r = DATA.rows[selected];
   if (!r) return;
   const meta = DATA.meta;
@@ -409,7 +458,9 @@ function renderDetails() {
   const info = [["method", r.tag], ["run", r.run_id], ["generation", r.generation ?? "–"], ["evaluation #", r.index],
                 ["simulated at", r.time], ["simulation time", r.seconds != null ? r.seconds + " s" : "–"]]
     .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
-  box.innerHTML = `<h2>Design #${r.index}</h2><div>${badges}</div>
+  $("detailsHead").innerHTML = `<h2>Design #${r.index}</h2><div>${badges}</div>`;
+  updateRenders(r);
+  $("detailsBody").innerHTML = `
     <h3>Design parameters</h3><table class="kv">${vars}</table>
     ${r.status === "ok" ? `<h3>Objectives</h3><table class="kv">${objs}</table><h3>Constraints</h3><table class="kv">${cons}</table>` : ""}
     ${r.error ? `<h3>Error</h3><p class="muted">${r.error.replace(/</g, "&lt;")}</p>` : ""}

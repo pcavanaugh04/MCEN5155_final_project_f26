@@ -37,6 +37,7 @@ class State:
         self.folder = os.path.abspath(folder)
         self.config_path = os.path.abspath(config_path)
         self.lock = threading.Lock()
+        self.render_lock = threading.Lock()
         self.cache = {}       # file name -> (version, payload)
 
     def files(self):
@@ -67,6 +68,38 @@ class State:
                 self.cache[name] = (version, payload)
         return dict(payload, version=version, file=name, files=files)
 
+    def render(self, design_text, view):
+        """PNG bytes of a design's render, from renders/ or made now in a separate process
+        (render_design.py, both views at once, a few seconds). Raises ValueError with the
+        reason when there is nothing to render."""
+        import subprocess
+        import sys
+        from render_design import VIEWS, fillet_radius_from_source, render_path
+        if view not in VIEWS:
+            raise ValueError(f"unknown view {view!r}")
+        cfg = load_config(self.config_path)
+        raw = json.loads(design_text)
+        design = {}
+        for v in cfg.VARIABLES:                       # only known names, only numbers
+            value = float(raw[v["name"]])
+            design[v["name"]] = int(value) if value.is_integer() and float(v["step"]).is_integer() else value
+        fillet = fillet_radius_from_source(cfg, self.config_path)
+        path = render_path(design, view, fillet) if fillet is not None else None
+        if not (path and os.path.exists(path)):
+            with self.render_lock:                    # one render at a time
+                if not (path and os.path.exists(path)):
+                    result = subprocess.run(
+                        [sys.executable, os.path.join(HERE, "render_design.py"), "--config", self.config_path,
+                         "--design", json.dumps(design)],
+                        cwd=HERE, capture_output=True, text=True, timeout=300)
+                    if result.returncode != 0:
+                        lines = (result.stdout + result.stderr).strip().splitlines()
+                        reason = next((l for l in lines if l.startswith("NOT RENDERED")), lines[-1] if lines else "")
+                        raise ValueError(reason.replace("NOT RENDERED: ", "") or "render failed")
+                    path = json.loads(result.stdout.strip().splitlines()[-1])[view]
+        with open(path, "rb") as file:
+            return file.read()
+
 
 def make_handler(state):
     class Handler(BaseHTTPRequestHandler):
@@ -95,6 +128,12 @@ def make_handler(state):
                 except Exception as error:      # show the problem in the page, keep serving
                     self.send(500, json.dumps({"error": f"{type(error).__name__}: {error}"}),
                               "application/json")
+            elif url.path == "/api/render":
+                try:
+                    png = state.render(query.get("design", ["{}"])[0], query.get("view", ["ring"])[0])
+                    self.send(200, png, "image/png")
+                except Exception as error:      # the page shows the reason under the image box
+                    self.send(422, f"{error}", "text/plain; charset=utf-8")
             else:
                 self.send(404, "not found", "text/plain")
 

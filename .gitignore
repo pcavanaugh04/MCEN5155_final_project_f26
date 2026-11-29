@@ -5,3 +5,5 @@ optimization/results/
 optimization/pipeline_runs/
 /__pycache__
 /optimization/__pycache__
+
+optimization/renders/

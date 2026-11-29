@@ -36,6 +36,7 @@ mirror mass, actuator force, weights or limits in `config.py` does not need any 
 | `animate_pareto.py` | GIF / MP4 of how the front developed, for slides | No |
 | `monitor_data.py` | Reads and scores a results file for the two above | No |
 | `search_space.py` | Optional search in fractions of the buildable ranges (`RELATIVE_VARIABLES`) | No |
+| `render_design.py` | VCAD pictures of designs (dashboard, Pareto contact sheet) | No |
 | `beam_warmup.py` | Fills the beam-model file with promising designs for the warm start | No |
 | `console_log.py`, `keep_awake.py` | Time stamps on console lines; no sleep during runs | No |
 
@@ -127,6 +128,10 @@ py -3.12 -m pipenv run python dashboard.py          # opens http://localhost:805
   away from the line.
 - Click a design (or a row in the table under the plot) to see its parameters, objectives and
   PASS/FAIL for every constraint. "Copy as DesignParams" gives a line to paste into `flexure_pipeline.py`.
+- The details panel also shows the design's geometry: the whole flexure and one spring, seen from
+  above, rendered by VCAD off-screen (`render_design.py`). The first time a design is shown this
+  takes a few seconds; the pictures are saved in `renders/` and reused. Click a picture to open it
+  full size. Designs rejected by the geometry check have no geometry to show.
 - The slider and Play button replay how the front developed (one generation per frame by default).
   "Follow live" jumps to new designs as they arrive (checked every 3 s).
 - The file menu switches between results files (beam / pipeline / different mesh settings);
@@ -143,6 +148,12 @@ py -3.12 -m pipenv run python animate_pareto.py                                 
 py -3.12 -m pipenv run python animate_pareto.py --x cut_length_mm --y S --out front_cut_S.gif
 py -3.12 -m pipenv run python animate_pareto.py --run 20261130_101500 --fps 4 --dpi 200
 py -3.12 -m pipenv run python animate_pareto.py --list-axes
+```
+
+Pictures of the Pareto designs, and one contact sheet with all of them and their scores:
+
+```
+py -3.12 -m pipenv run python render_design.py --pareto --sheet pareto_designs.png
 ```
 
 One frame per generation (or `--by evaluation --step 24`), with a fixed colour scale and axes so
