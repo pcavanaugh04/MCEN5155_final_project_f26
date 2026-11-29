@@ -55,9 +55,8 @@ def random_search(ev, cfg, log):
     try:
         while done < n_total:
             batch = min(10, n_total - done)
-            for _ in range(batch):
-                positions = rng.integers(ev.grid.lower, ev.grid.upper + 1)
-                ev.evaluate(ev.grid.to_design(positions), tag="random")
+            designs = [ev.space.to_design(rng.integers(ev.space.lower, ev.space.upper + 1)) for _ in range(batch)]
+            ev.evaluate_many(designs, tag="random")
             done += batch
             best = best_weighted_score(ev)
             log(f"  random: {done}/{n_total} designs, best weighted score J = {best}")
@@ -68,8 +67,122 @@ def random_search(ev, cfg, log):
     return convergence, "designs tried|best weighted score J"
 
 
+# Warm start: the first generation of nsga2 / ga
+def violation(record):
+    """How far a design is from passing every constraint (0 = feasible)."""
+    if record["status"] != "ok":
+        return float("inf")
+    return sum(max(0.0, g) for g in record["G"])
+
+
+def best_known_designs(scored, n):
+    """Up to n designs from scored records: feasible ones by non-dominated front (best front
+    first), then infeasible ones from the closest to passing."""
+    from pymoo.util.nds.non_dominated_sorting import NonDominatedSorting
+    chosen, seen, seen_scores = [], set(), set()
+
+    def add(record):
+        key = json_key(record["design"])
+        # Same objective values = same result. The beam model ignores connector_thickness, so
+        # without this the list fills up with copies that differ only in that.
+        score = tuple(round(f, 9) for f in record["F"])
+        if key not in seen and score not in seen_scores and len(chosen) < n:
+            seen.add(key)
+            seen_scores.add(score)
+            chosen.append(record["design"])
+
+    feasible = [r for r in scored if r["feasible"]]
+    if feasible:
+        for front in NonDominatedSorting().do(np.array([r["F"] for r in feasible], dtype=float)):
+            for i in front:
+                add(feasible[i])
+    near = sorted((r for r in scored if r["status"] == "ok" and not r["feasible"]), key=violation)
+    for record in near:
+        add(record)
+    return chosen
+
+
+def json_key(design):
+    import json
+    return json.dumps(design, sort_keys=True)
+
+
+def scaled_beam_evaluator(cfg, log=lambda *args: None):
+    """An Evaluator that runs the fast beam model but scores it with its stiffnesses scaled by
+    WARM_START["beam_scale"] (to match Abaqus), so searching it aims at the same stiffness
+    window the Abaqus run needs. The results file keeps the raw beam-model values."""
+    from scoring import Evaluator
+    from simulations import BeamSimulation
+    scale = getattr(cfg, "WARM_START", {}).get("beam_scale", {})
+
+    class ScaledBeamEvaluator(Evaluator):
+        def score(self, record):
+            if record["status"] == "ok" and scale:
+                raw = dict(record["raw"])
+                for key, factor in scale.items():
+                    if raw.get(key) is not None:
+                        raw[key] *= factor
+                if raw.get("f1_Hz") is not None:            # f ~ sqrt(k)
+                    raw["f1_Hz"] *= scale.get("k_axial", 1.0) ** 0.5
+                record = dict(record, raw=raw)
+            return super().score(record)
+
+    simulation = BeamSimulation(cfg.FIXED)
+    beam = ScaledBeamEvaluator(cfg, simulation, f"evaluations_beam_{simulation.settings_id}.jsonl", log=log)
+    beam.set_reference(cfg.REFERENCE_DESIGN)
+    return beam
+
+
+def beam_model_records(cfg, log, n_wanted):
+    """Designs scored with the fast beam model, stiffnesses scaled to match Abaqus. Runs a
+    quick beam-model NSGA-II first if fewer than n_wanted feasible designs are known."""
+    beam = scaled_beam_evaluator(cfg)
+
+    def scored():
+        # designs found before the grid changed (e.g. new variable bounds) are skipped
+        return [beam.score(r) for r in beam.records.values() if beam.grid.is_on_grid(r["design"])]
+
+    records = scored()
+    if sum(r["feasible"] for r in records) < n_wanted:
+        log("  warm start: running a quick beam-model NSGA-II to find promising designs...")
+        run_with_pymoo(beam, cfg, lambda *args: None, "nsga2", warm_start=False)
+        records = scored()
+    return records
+
+
+def warm_start_population(ev, cfg, n, log):
+    """Positions (n rows) for the first generation, or None if warm start is off."""
+    settings = getattr(cfg, "WARM_START", {})
+    if not settings.get("enabled"):
+        return None
+    designs = []
+    if settings.get("from_this_file", True):
+        known = [ev.score(r) for r in ev.records.values()]
+        designs = best_known_designs([r for r in known if ev.grid.is_on_grid(r["design"])], n)
+        n_file = len(designs)
+    else:
+        n_file = 0
+    n_beam = 0
+    from simulations import BeamSimulation
+    if settings.get("from_beam_model", True) and len(designs) < n \
+            and not isinstance(ev.simulation, BeamSimulation):
+        known = {json_key(d) for d in designs}
+        extra = [d for d in best_known_designs(beam_model_records(cfg, log, n), 2 * n)
+                 if json_key(d) not in known]
+        n_beam = min(len(extra), n - len(designs))
+        designs += extra[:n_beam]
+
+    rng = np.random.default_rng(cfg.SEED)
+    rows = [ev.space.to_positions(d) for d in designs]
+    while len(rows) < n:
+        rows.append(rng.integers(ev.space.lower, ev.space.upper + 1))
+    log(f"  warm start: first generation = {n_file} designs from this results file, "
+        f"{n_beam} from the beam model, {n - n_file - n_beam} random")
+    return np.array(rows, dtype=int)
+
+
 # Genetic algorithms with pymoo (NSGA-II and GA)
-def run_with_pymoo(ev, cfg, log, method):
+def run_with_pymoo(ev, cfg, log, method, warm_start=True):
     from pymoo.core.problem import Problem
     from pymoo.operators.crossover.sbx import SBX
     from pymoo.operators.mutation.pm import PM
@@ -92,16 +205,18 @@ def run_with_pymoo(ev, cfg, log, method):
                 n_objectives = 1
             else:
                 n_objectives = len(cfg.OBJECTIVES)
-            super().__init__(n_var=len(ev.grid.names), n_obj=n_objectives,
+            super().__init__(n_var=len(ev.space.names), n_obj=n_objectives,
                              n_ieq_constr=len(cfg.CONSTRAINTS),
-                             xl=ev.grid.lower, xu=ev.grid.upper, vtype=int)
+                             xl=ev.space.lower, xu=ev.space.upper, vtype=int)
             self.generation = 0
 
         def _evaluate(self, X, out, *args, **kwargs):
             F_rows = []
             G_rows = []
-            for positions in X:
-                record = ev.evaluate(ev.grid.to_design(positions), tag=method)
+            ev.context = {"generation": self.generation + 1}   # saved with new records (dashboard)
+            # the whole generation at once, so new designs can be simulated in parallel
+            records = ev.evaluate_many([ev.space.to_design(positions) for positions in X], tag=method)
+            for record in records:
                 if single_objective:
                     F_rows.append([record["J"]])
                 else:
@@ -132,6 +247,10 @@ def run_with_pymoo(ev, cfg, log, method):
         "mutation": PM(prob=1.0, eta=3.0, vtype=float, repair=RoundingRepair()),
         "eliminate_duplicates": True,
     }
+    if warm_start:
+        initial = warm_start_population(ev, cfg, settings["pop_size"], log)
+        if initial is not None:
+            operators["sampling"] = initial     # pymoo accepts the first generation as an array
     if single_objective:
         from pymoo.algorithms.soo.nonconvex.ga import GA
         algorithm = GA(pop_size=settings["pop_size"], **operators)
@@ -145,6 +264,8 @@ def run_with_pymoo(ev, cfg, log, method):
         minimize(FlexureProblem(), algorithm, ("n_gen", settings["n_gen"]), seed=cfg.SEED, verbose=False)
     except BudgetReached as reason:
         log(f"  stopped early: {reason}")
+    finally:
+        ev.context = {}
     return convergence, label
 
 

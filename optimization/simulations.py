@@ -19,6 +19,7 @@ import math
 import os
 import shutil
 import sys
+import time
 
 import beam_model
 
@@ -108,11 +109,13 @@ class PipelineSimulation:
         "mesh_failed": "mesh_failed",             # not re-run unless the mesh settings change
         "invalid_mesh": "mesh_failed",
         "solver_failed": "failed",                # re-run next time
+        "license_unavailable": "license_unavailable",   # never recorded: run() waits and retries
     }
 
     def __init__(self, settings, fixed, config_folder):
         self.settings = settings
         self.fixed = fixed
+        self.config_folder = config_folder
 
         # import flexure_pipeline.py from the team's folder
         repo = os.path.abspath(os.path.join(config_folder, settings["repo_folder"]))
@@ -144,15 +147,87 @@ class PipelineSimulation:
         self.settings_id = settings_id(self.sim_settings)
 
     def new_folder(self):
-        """Make an empty folder eval_000001, eval_000002, ... for the next design."""
+        """Make an empty folder eval_000001, eval_000002, ... for the next design. Safe when
+        several worker processes make folders at the same time (makedirs fails if it exists)."""
         while True:
             self.run_number += 1
             folder = os.path.join(self.run_folder, f"eval_{self.run_number:06d}")
-            if not os.path.exists(folder):
+            try:
                 os.makedirs(folder)
                 return folder
+            except FileExistsError:
+                continue
+
+    # ---- reusing single-spring results -------------------------------------------------------
+    def share_key(self, design):
+        """Designs with the same share key give the same simulation. With the single-spring
+        model only one spring is meshed and solved; n_springs just multiplies the stiffness
+        (flexure_pipeline: k = n x k_spring), so the spring's shape is the key."""
+        if self.sim_settings.get("model", "single_spring") != "single_spring":
+            return None
+        return ("spring", design["n_beams"], design["beam_thickness"],
+                design["beam_arc_length"], design["connector_thickness"])
+
+    def reuse(self, design, records):
+        """Results for design from an earlier simulation of the same spring (another
+        n_springs), or None. Stiffness scales with n_springs; stress and S do not change; cut
+        length and mass are worked out for this design. Exact for the single-spring model."""
+        key = self.share_key(design)
+        if key is None:
+            return None
+        for record in records:
+            if record["status"] not in ("ok", "mesh_failed") or self.share_key(record["design"]) != key:
+                continue
+            raw = dict(record["raw"])
+            raw["reused_from"] = record["key"]
+            raw["elapsed_s"] = 0.0
+            raw["run_folder"] = None
+            if record["status"] == "ok":
+                factor = design["n_springs"] / record["design"]["n_springs"]
+                for name in ("k_axial", "k_lateral", "k_tilt"):
+                    if raw.get(name) is not None:
+                        raw[name] *= factor
+                raw["cut_length_mm"], raw["spring_mass_kg"] = estimate_cut_length_and_mass(design, self.fixed)
+            return raw
+        return None
+
+    # ---- several designs at once (PARALLEL_JOBS) ----------------------------------------------
+    def make_pool(self, jobs):
+        """Worker processes that each run the pipeline for one design at a time. Processes, not
+        threads, so VCAD meshing and Abaqus of different designs really run side by side."""
+        from concurrent.futures import ProcessPoolExecutor
+        import console_log
+        print(f"Running up to {jobs} designs at the same time (PARALLEL_JOBS = {jobs}; each Abaqus job "
+              f"uses about 5 license tokens).", flush=True)
+        return ProcessPoolExecutor(max_workers=jobs, initializer=_worker_start,
+                                   initargs=(self.settings, self.fixed, self.config_folder,
+                                             console_log.start_time()))
+
+    def submit(self, pool, design):
+        return pool.submit(_worker_run, design)
 
     def run(self, design):
+        """Simulate one design. If Abaqus cannot get a license, wait and try again every
+        license_retry_minutes, up to license_max_wait_hours, then stop the run (StopRun)."""
+        retry_s = 60 * self.settings.get("license_retry_minutes", 5)
+        max_wait_s = 3600 * self.settings.get("license_max_wait_hours", 2)
+        waited = 0.0
+        while True:
+            output = self.run_once(design)
+            if output["status"] != "license_unavailable":
+                return output
+            if waited >= max_wait_s:
+                from scoring import StopRun
+                raise StopRun(f"no Abaqus license for {waited / 3600:.1f} h (license_max_wait_hours = "
+                              f"{max_wait_s / 3600:g}). Check the VPN / license server, then run the same "
+                              f"command again to continue. Abaqus said: {output.get('error', '')[:200]}")
+            print(f"  ! Abaqus license not available (VPN or license server?). Waiting "
+                  f"{retry_s / 60:g} min, then trying the same design again "
+                  f"(waited {waited / 60:.1f} of {max_wait_s / 60:g} min).", flush=True)
+            time.sleep(retry_s)
+            waited += retry_s
+
+    def run_once(self, design):
         folder = self.new_folder()
         params = self.pipeline.DesignParams(
             n_beams=int(design["n_beams"]),
@@ -203,10 +278,29 @@ class PipelineSimulation:
 
         # delete the folder to save space, unless we want to keep it here for debugging or record-keeping
         keep = self.settings.get("keep_files", "failed")
-        if keep == "none" or (keep == "failed" and status == "ok"):
+        # license failures say nothing about the design, and a long wait would otherwise
+        # leave one large folder per retry
+        if keep == "none" or (keep == "failed" and status in ("ok", "license_unavailable")):
             shutil.rmtree(folder, ignore_errors=True)
             output["run_folder"] = None
         return output
+
+
+# Worker processes for PARALLEL_JOBS: each makes its own PipelineSimulation once, then runs
+# designs one at a time (including the license wait-and-retry). Module-level functions so the
+# process pool can start them on Windows.
+_worker_simulation = None
+
+
+def _worker_start(settings, fixed, config_folder, start_time):
+    import console_log
+    console_log.install(start=start_time)     # same time stamps as the main process
+    global _worker_simulation
+    _worker_simulation = PipelineSimulation(settings, fixed, config_folder)
+
+
+def _worker_run(design):
+    return _worker_simulation.run(design)
 
 
 def make_simulation(cfg, name, config_folder):

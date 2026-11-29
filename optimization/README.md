@@ -32,6 +32,13 @@ mirror mass, actuator force, weights or limits in `config.py` does not need any 
 | `results.py` | CSV files, plots and the summary | No |
 | `beam_model.py` | The fast beam finite element model | No |
 | `check_one_spring.py` | Shows that "one spring x formula" matches the whole ring | No |
+| `dashboard.py`, `dashboard.html` | Live Pareto-front viewer in the browser | No |
+| `animate_pareto.py` | GIF / MP4 of how the front developed, for slides | No |
+| `monitor_data.py` | Reads and scores a results file for the two above | No |
+| `search_space.py` | Optional search in fractions of the buildable ranges (`RELATIVE_VARIABLES`) | No |
+| `render_design.py` | VCAD pictures of designs (dashboard, Pareto contact sheet) | No |
+| `beam_warmup.py` | Fills the beam-model file with promising designs for the warm start | No |
+| `console_log.py`, `keep_awake.py` | Time stamps on console lines; no sleep during runs | No |
 
 ## Setup (once)
 
@@ -62,6 +69,126 @@ Each run saves a folder in `results/`:
 - `all_evaluations.csv`: every design the run looked at, with errors
 - `pareto_front.png`: stress vs S, colored by cut length; the current design is the red star
 - `convergence.png`: how the run improved over time
+
+## Finding feasible designs faster (warm start)
+
+Only about 7 % of the design grid can be built, and the constraints leave a narrow window of
+axial stiffness (with f1 >= 500 Hz, a 5 g mirror and a 12 N actuator: about 49 to 150 N/mm),
+so a random first generation is almost all infeasible. `WARM_START` in `config.py` fills the
+first generation of `nsga2` / `ga` with the best designs already known instead:
+
+1. designs already simulated in this results file (feasible ones by Pareto rank, then the
+   closest to feasible), then
+2. designs found by the fast beam model, with its stiffness scaled up to match Abaqus
+   (`beam_scale`). If there are not enough, a quick beam-model NSGA-II runs first (~20 s).
+
+Any places left are random. In a test on a stand-in for Abaqus (the beam model with scaled
+stiffness, 3 seeds), the warm start found about 6x more feasible designs by generation 5
+(67 vs 11) and a slightly better final front. It works best after the beam model has been
+tuned (`beam_scale`) against a few Abaqus results.
+
+`RELATIVE_VARIABLES` (off by default) searches arc length, beam thickness and connector
+thickness as fractions of their buildable ranges, so no design is rejected by the geometry
+check. In the same test it did not help, because rejected designs cost no simulation time;
+see the note in `config.py`.
+
+## Speed
+
+Where the time goes for one typical design (about 100k nodes, 0.1 mm quadratic mesh, ~80 s):
+Abaqus about 75 % (most of it start-up and pre-processing; the equation solver is ~16 s),
+VCAD meshing about 18 %, reading the results file about 6 %, Python under 1 %.
+
+Two things make runs faster:
+
+- **Reusing single springs.** The single-spring model meshes and solves one spring and multiplies
+  its stiffness by `n_springs`, so the same spring with a different `n_springs` gives the same
+  simulation. Such designs are not simulated again: their results are worked out from the earlier
+  one (stiffness x n_springs ratio; stress and S unchanged; cut length and mass for the new design).
+  This is exact (checked against 65 Abaqus results) and saved about 30 % of the simulations of the
+  first long run. Reused designs show `reused_from` in the results file.
+- **Several designs at once** (`PARALLEL_JOBS` in `config.py`, default 4). The new designs of a
+  generation are simulated side by side in separate worker processes, each in its own folder.
+  Results are identical to one at a time; only the order of the log lines changes. Each Abaqus job
+  uses about 5 license tokens from the group's shared pool, so check what is free first:
+
+  ```
+  abaqus licensing lmstat -c 27000@128.138.222.38 -f standard
+  ```
+
+  `Users of standard: (Total of 72 licenses issued; Total of N licenses in use)` shows the tokens
+  in use right now. Set `PARALLEL_JOBS = 1` to go back to one at a time.
+
+## Long unattended runs
+
+Three safeguards so a night of running is not lost (settings in `config.py`):
+
+- **The computer stays awake** (`KEEP_AWAKE`). Windows will not sleep from inactivity while
+  `run.py` runs. `display: True` also keeps the screen on, because laptops with Modern Standby
+  go to sleep as soon as the screen turns off. Closing the lid or choosing Sleep still sleeps
+  the computer, and a run is frozen (not failed) while it sleeps. Keep laptops plugged in.
+- **License problems wait instead of failing** (`PIPELINE["license_retry_minutes"]`,
+  `["license_max_wait_hours"]`). If Abaqus reports that no license is available (VPN dropped,
+  license server down), the design is not recorded as failed: the run prints
+  `Abaqus license not available ... Waiting`, tries the same design again every few minutes,
+  and if the license is still missing after the maximum wait, stops cleanly with the results
+  saved. Run the same command again once the license is back.
+- **Repeated failures stop the run** (`MAX_FAILURES_IN_A_ROW`, default 5). Every failed design
+  gets the worst score, so a broken tool chain would otherwise push the algorithm away from
+  good designs all night. Failed designs are simulated again on the next run.
+
+Every console line also shows the date and time, the time since the run started and the time
+since the previous line, e.g. `[2026-11-30 10:15:02 | +0:12:34 | +63.2s]`.
+
+## Watching a run live (dashboard)
+
+In a second terminal, while `run.py` is running (or any time afterwards):
+
+```
+py -3.12 -m pipenv run python dashboard.py          # opens http://localhost:8050
+```
+
+- Pick any two axes (objectives, other results such as `k_axial` or `f1_Hz`, or design variables)
+  and whether lower or higher is better on each.
+- The orange line is the current front for those two axes. Orange rings mark the designs on the
+  Pareto front over all objectives (what NSGA-II is building), so on a 2-D plot some of them sit
+  away from the line.
+- Click a design (or a row in the table under the plot) to see its parameters, objectives and
+  PASS/FAIL for every constraint. "Copy as DesignParams" gives a line to paste into `flexure_pipeline.py`.
+- The details panel also shows the design's geometry: the whole flexure and one spring, seen from
+  above, rendered by VCAD off-screen (`render_design.py`). The first time a design is shown this
+  takes a few seconds; the pictures are saved in `renders/` and reused. Click a picture to open it
+  full size. Designs rejected by the geometry check have no geometry to show.
+- The slider and Play button replay how the front developed (one generation per frame by default).
+  "Follow live" jumps to new designs as they arrive (checked every 3 s).
+- The file menu switches between results files (beam / pipeline / different mesh settings);
+  Method and Run narrow the view to one method or one `run.py` call.
+
+The dashboard only reads the results files and scores them with `config.py`, so it never
+simulates anything and can be started and stopped at any time. Use `--dir` and `--config` to
+point it somewhere else and `--port` to change the port.
+
+## Animation for slides
+
+```
+py -3.12 -m pipenv run python animate_pareto.py                                  # stress vs S, GIF
+py -3.12 -m pipenv run python animate_pareto.py --x cut_length_mm --y S --out front_cut_S.gif
+py -3.12 -m pipenv run python animate_pareto.py --run 20261130_101500 --fps 4 --dpi 200
+py -3.12 -m pipenv run python animate_pareto.py --list-axes
+```
+
+Pictures of the Pareto designs, and one contact sheet with all of them and their scores:
+
+```
+py -3.12 -m pipenv run python render_design.py --pareto --sheet pareto_designs.png
+```
+
+One frame per generation (or `--by evaluation --step 24`), with a fixed colour scale and axes so
+frames line up, and a few extra frames holding the final front (`--hold`). Saving as `.mp4`
+needs ffmpeg on the PATH; `.gif` works without it.
+
+Since this change, every new record also saves `run_id` (which `run.py` call) and the
+NSGA-II / GA `generation`. Older results files still work: they show as run "earlier", and
+their animation uses `--by evaluation`.
 
 ## How the Abaqus pipeline is connected
 
