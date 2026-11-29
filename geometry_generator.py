@@ -74,12 +74,27 @@ def generate_connector(r_start: float, length: float, width: float, thickness: f
     prism = pv.RectPrism(pv.Vec3(0, 0, 0), pv.Vec3(length, width, thickness))
     return pv.Translate(cx, cy, 0, pv.Rotate(0, 0, -face_angle, prism))
 
+def filleted_union(children, radius: float, trim):
+    """Union children with constant-radius fillets in the concave corners BETWEEN children,
+    then intersect (sharp) with trim to remove what the 3D blend adds elsewhere: bulges on the
+    coplanar plate faces (z = +-t/2) and at seams where two children's faces are coplanar.
+    Corners inside a single child stay sharp, so group shapes that must not blend together
+    (e.g. all rings) into one child. radius <= 0 gives a plain sharp union."""
+    if radius <= 0:
+        return pv.BBoxUnion(list(children))
+    blended = pv.Union(list(children), blend_radius=radius, profile=pv.BlendProfile.circular)
+    return pv.Intersection(blended, trim)
+
+def plate_slab(thickness: float, half_width: float = 100.0):
+    # Slab covering the whole part in XY, exactly the plate thickness in Z (centered on z=0)
+    return pv.RectPrism(pv.Vec3(0, 0, 0), pv.Vec3(2*half_width, 2*half_width, thickness))
+
 def circular_pattern(seed, n_instances, centerpoint=(0, 0, 0)):
     # Pattern seed n_instances times evenly about the Z axis through centerpoint
     return pv.PolarArray(n_instances, seed, pv.Vec3(0, 0, 1), pv.Vec3(*centerpoint))
 
-def export_mesh(output_dir, node, file_prefix="ring_mesh_tet_high",
-                mesh_size=0.2, facet_distance=None):
+def export_mesh(output_dir, node, file_prefix="ring_mesh_tet_fine",
+                mesh_size=0.1, facet_distance=None):
     """Export node as a C3D4 tet mesh in Abaqus .inp format.
 
     mesh_size sets both the surface facet size and the volume cell size [mm].
@@ -118,6 +133,8 @@ n_springs = 12  # Number of springs in pattern
 beam_arc_length = 25  # Arc length of one spring instance [deg]
 connector_thickness = 0.3
 
+FILLET_RADIUS = 0.15  # [mm] concave-corner fillet, matched to wire EDM dimensional precision
+
 
 def generate_geometry(n_beams,
                       beam_thickness,
@@ -126,7 +143,8 @@ def generate_geometry(n_beams,
                       connector_thickness,
                       export=False,
                       render=False,
-                      seed_only=False):
+                      seed_only=False,
+                      fillet_radius=FILLET_RADIUS):
     """Wrapped generation function to allow for easy parameterization and calling from other scripts.
     
     Args:
@@ -138,11 +156,15 @@ def generate_geometry(n_beams,
         export (bool, optional): Whether to export the generated geometry as a mesh. Defaults to False.
         render (bool, optional): Whether to render the generated geometry. Defaults to False.
         seed_only (bool, optional): Return only one unpatterned spring (connectors include the stubs
-            that extend into the fixed rings), without the fixed rings. Defaults to False.
+            that extend into the fixed rings), without the fixed rings. Short arcs of the fixed
+            rings (inside r <= inner_od/2 and r >= outer_id/2) are included so the connector-to-
+            ring fillets exist; the single-spring model treats that material as rigid. Defaults to False.
+        fillet_radius (float, optional): Radius [mm] of the fillets in every concave corner
+            where a connector meets a beam ring or fixed ring. 0 gives sharp corners.
+            Defaults to FILLET_RADIUS (0.15 mm, wire EDM precision).
     """
     
     # Generate fixed constraints
-    root = pv.BBoxUnion()
     inner_id = 28  # ID of inner fixed ring [mm]
     inner_od = 31  # OD of inner fixed ring [mm]
     outer_id = 42  # ID of outer fixed ring [mm]
@@ -151,10 +173,14 @@ def generate_geometry(n_beams,
     plate_thickness = 1  # [mm]
     gap_width = outer_id - inner_od  # [mm]
     min_beam_spacing = 0.2  # [mm]
-    inner_boundary = generate_annulus(inner_id, inner_od, plate_thickness)
-    outer_boundary = generate_annulus(outer_id, outer_od, plate_thickness)
-    root.add_child(inner_boundary)
-    root.add_child(outer_boundary)
+    # Extrusion height used while BUILDING the shapes. With fillets, everything is built tall and
+    # trimmed to plate_thickness at the end: the blend reacts to any two children that both read
+    # "within fillet_radius", and bounded SDFs (Difference/Intersection, e.g. inside an annulus
+    # hole) read only the distance to the nearest plate face near z = +-t/2. Built at plate
+    # thickness, that filled thin false-solid films just inside both plate faces.
+    build_t = plate_thickness + 10.0 if fillet_radius > 0 else plate_thickness
+    inner_boundary = generate_annulus(inner_id, inner_od, build_t)
+    outer_boundary = generate_annulus(outer_id, outer_od, build_t)
 
     # define base geometry for beam pattern (all values below are RADII)
     # Treat the fixed rings as virtual beams of beam_thickness, so their "centerlines" sit
@@ -183,42 +209,66 @@ def generate_geometry(n_beams,
     # =====================================================
     # Generate spring pattern seed
     # =====================================================
-    seed = pv.BBoxUnion()
+    rings = pv.BBoxUnion()
     # Generate beam ring geometry
     for ir, outr in beam_ring_bounds:
-        new_ring = generate_annulus(2*ir, 2*outr, plate_thickness)  # generate_annulus takes diameters
-        seed.add_child(new_ring)
+        new_ring = generate_annulus(2*ir, 2*outr, build_t)  # generate_annulus takes diameters
+        rings.add_child(new_ring)
 
     # Genereate preserve region for ring slice
     slice_side_length = (outer_id / 2) / math.cos(math.radians(beam_arc_length) / 2)  # chord clears outer_id
-    preserve = generate_preserve_slice(slice_side_length, beam_arc_length, plate_thickness)
-    seed = pv.Intersection(seed, preserve)
+    preserve = generate_preserve_slice(slice_side_length, beam_arc_length, build_t)
+    ring_slices = pv.Intersection(rings, preserve)
 
     # Generate beam connectors: one per gap, centerline to centerline, alternating sides
     # starting on the left (+Y / CCW cut face) at the inner fixed ring. n_beams is odd, so
     # there are an even number of connectors and the last one (to the outer ring) is on the right.
-    seed_union = pv.BBoxUnion()
-    seed_union.add_child(seed)
+    connectors = pv.BBoxUnion()
     for i in range(n_beams + 1):
         side = 1 if i % 2 == 0 else -1  # +1 = left (+Y face), -1 = right (-Y face)
         connector = generate_connector(centerline_radii[i], beam_spacing, connector_thickness,
-                                    plate_thickness, side * beam_arc_length / 2)
-        seed_union.add_child(connector)
-    seed = seed_union
+                                    build_t, side * beam_arc_length / 2)
+        connectors.add_child(connector)
 
+    # Fillets, stage 1: connector <-> beam ring corners. Rings are one child and connectors the
+    # other, so only ring/connector corners blend (ring-to-ring gaps stay sharp). Trimmed back to
+    # the spring wedge (connector outer faces are flush with it), which removes the blend's bulges
+    # at the coplanar ring-end/connector seams. Thickness is trimmed at the end (plate slab).
+    trim_side = (outer_od / 2 + 1) / math.cos(math.radians(beam_arc_length) / 2)  # clears outer stubs
+    spring_wedge = generate_preserve_slice(trim_side, beam_arc_length, build_t)
+    seed = filleted_union([ring_slices, connectors], fillet_radius, spring_wedge)
+
+    slab = plate_slab(plate_thickness)
     if seed_only:
-        # Single unpatterned spring (no fixed rings) for the single-spring simulation model
-        if render:
-            viz.Render(seed)
-        return seed
+        # Single unpatterned spring for the single-spring simulation model. Short arcs of the
+        # fixed rings (extending ~1 mm past each wedge face) give the connector stubs something
+        # to fillet into; they lie at r <= inner_od/2 and r >= outer_id/2, i.e. inside the
+        # material the single-spring model treats as rigid.
+        margin_deg = math.degrees(1.0 / (inner_od / 2))
+        arc_half = math.radians(beam_arc_length / 2 + margin_deg)
+        arc_wedge = generate_preserve_slice((outer_id / 2 + 1.5) / math.cos(arc_half),
+                                            beam_arc_length + 2 * margin_deg, build_t)
+        fixed_arcs = pv.Intersection(
+            pv.BBoxUnion([generate_annulus(inner_od - 1.0, inner_od, build_t),
+                          generate_annulus(outer_id, outer_id + 1.0, build_t)]),
+            arc_wedge)
+        root = filleted_union([fixed_arcs, seed], fillet_radius, slab)
+        mesh_prefix = "seed_mesh_tet_fine"
+    else:
+        # perform circular pattern
+        pattern = circular_pattern(seed, n_springs)
 
-    # perform circular pattern
-    seed = circular_pattern(seed, n_springs)
+        # Fillets, stage 2: connector <-> fixed ring corners (both sides of every connector)
+        root = filleted_union([pv.BBoxUnion([inner_boundary, outer_boundary]), pattern],
+                              fillet_radius, slab)
+        mesh_prefix = "ring_mesh_tet_fine"
 
-    root.add_child(seed)
-
+    # Shared by both paths (seed_only used to return before reaching this)
     if export:
-        export_mesh("C:/Users/patri/GitRepos/MCEN5155_final_project_f26/meshes", root)
+        mesh_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "meshes")
+        os.makedirs(mesh_dir, exist_ok=True)
+        inp_path, n_nodes, n_elems = export_mesh(mesh_dir, root, file_prefix=mesh_prefix)
+        print(f"Exported {n_nodes} nodes / {n_elems} elements to {inp_path}")
 
     if render:
         viz.Render(root)
@@ -233,11 +283,7 @@ if __name__ == "__main__":
     beam_arc_length = 50  # Arc length of one spring instance [deg]
     connector_thickness = 0.6
 
-    generate_geometry(n_beams,
-                      beam_thickness,
-                      n_springs,
-                      beam_arc_length,
-                      connector_thickness,
-                      export=False,
-                      render=True)
+    generate_geometry(n_beams, beam_thickness, n_springs,
+                                    beam_arc_length, connector_thickness,
+                                    render=True, seed_only=True, export=True)
     

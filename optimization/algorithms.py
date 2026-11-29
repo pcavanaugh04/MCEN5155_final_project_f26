@@ -100,6 +100,7 @@ def run_with_pymoo(ev, cfg, log, method):
         def _evaluate(self, X, out, *args, **kwargs):
             F_rows = []
             G_rows = []
+            ev.context = {"generation": self.generation + 1}   # saved with new records (dashboard)
             for positions in X:
                 record = ev.evaluate(ev.grid.to_design(positions), tag=method)
                 if single_objective:
@@ -145,6 +146,8 @@ def run_with_pymoo(ev, cfg, log, method):
         minimize(FlexureProblem(), algorithm, ("n_gen", settings["n_gen"]), seed=cfg.SEED, verbose=False)
     except BudgetReached as reason:
         log(f"  stopped early: {reason}")
+    finally:
+        ev.context = {}
     return convergence, label
 
 

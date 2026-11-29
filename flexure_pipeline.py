@@ -2,7 +2,8 @@
 
 One call to run_pipeline() evaluates one design:
   1. generate_geometry()      VCAD implicit geometry from the 5 design parameters
-  2. mesh_with_node_budget()  VCAD C3D4 tet mesh, coarsened until it fits under max_nodes
+  2. mesh_with_node_budget()  VCAD C3D4 tet mesh (optionally converted to C3D10, see
+                              SimSettings.element_order), coarsened until it fits under max_nodes
                               (Abaqus Learning Edition caps models at 1000 nodes)
   3. check_mesh()             find hub/ground interface nodes, verify one connected body
   4. write_analysis_inp()     full Abaqus input: Ti-6Al-4V, kinematic coupling of the hub
@@ -15,7 +16,8 @@ Geometry comes ONLY from the VCAD exporter (geometry_generator.export_mesh). Thi
 STEP/Abaqus-CAE route in "Abaqus Automated Sim/evaluate_flexure.py" (deprecated); its
 simulation setup is carried over unchanged:
   Material      Ti-6Al-4V, linear elastic, E = 114000 MPa, nu = 0.34          (SimSettings)
-  Elements      C3D4 linear tets, node budget 950 (Learning Edition cap 1000)
+  Elements      C3D4 linear tets by default, or C3D10 quadratic tets (element_order="quadratic");
+                node budget 950 (Learning Edition cap 1000)
   Hub           kinematic coupling (all 6 DOF) of the hub interface to a reference point
                 at mid-thickness on the axis
   Ground        ENCASTRE on the ground interface
@@ -74,6 +76,11 @@ ODB_READER = REPO_DIR / "abaqus_odb_reader.py"
 # Load cases: (step name, DOF index 0..2 for X/Y/Z, settings attribute for displacement magnitude)
 LOAD_CASES = [("AXIAL", 2, "axial_mm"), ("LAT_X", 0, "lateral_mm"), ("LAT_Y", 1, "lateral_mm")]
 
+# SimSettings.element_order -> Abaqus element type
+ELEMENT_TYPES = {"linear": "C3D4", "quadratic": "C3D10"}
+# Abaqus C3D10 mid-edge node order: nodes 5..10 sit on corner edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4
+C3D10_EDGES = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+
 
 @dataclass
 class DesignParams:
@@ -91,6 +98,10 @@ class SimSettings:
     mesh_size: float = 0.25           # starting VCAD tet size [mm]; coarsened until under max_nodes
     max_nodes: int = 950              # LE hard cap is 1000 incl. the reference point; raise for full license
     max_mesh_attempts: int = 8
+    # "linear" = C3D4 (as meshed by VCAD); "quadratic" = C3D10, made by adding a mid-edge node
+    # to every VCAD tet edge. Quadratic tets are far less stiff-biased in bending but carry
+    # roughly 6-8x the nodes of the same mesh; max_nodes counts the final (converted) nodes.
+    element_order: str = "linear"
     # Interfaces - single_spring model: faces of the (rigid) fixed rings, must match geometry_generator
     r_inner_face: float = 15.5        # [mm] inner_od / 2 -> stubs inside are coupled to the hub
     r_outer_face: float = 21.0        # [mm] outer_id / 2 -> stubs outside are fixed
@@ -112,6 +123,9 @@ class SimSettings:
     def validate(self) -> None:
         if self.model not in ("single_spring", "full"):
             raise ValueError(f"Unknown model {self.model!r}")
+        if self.element_order not in ELEMENT_TYPES:
+            raise ValueError(f"Unknown element_order {self.element_order!r}; "
+                             f"use one of {sorted(ELEMENT_TYPES)}")
         if self.mesh_size <= 0:
             raise ValueError("mesh_size must be positive")
         if self.max_nodes < 2:
@@ -131,7 +145,7 @@ class SimSettings:
 @dataclass
 class Mesh:
     nodes: dict = field(default_factory=dict)     # label -> (x, y, z)
-    elements: dict = field(default_factory=dict)  # label -> (n1, n2, n3, n4)
+    elements: dict = field(default_factory=dict)  # label -> (n1, n2, n3, n4) or 10 nodes for C3D10
 
 
 def read_vcad_inp(path) -> Mesh:
@@ -166,13 +180,39 @@ def read_vcad_inp(path) -> Mesh:
     return mesh
 
 
+def to_quadratic(mesh: Mesh) -> Mesh:
+    """Convert a C3D4 mesh to C3D10 by adding one node at the midpoint of every tet edge.
+    Neighbouring elements share the mid-edge node, so the mesh stays conforming. Mid-edge
+    nodes sit on the straight edge (curved surfaces are not snapped back to the geometry)."""
+    nodes = dict(mesh.nodes)
+    next_label = max(nodes) + 1
+    midside = {}                       # sorted corner pair -> mid-edge node label
+    elements = {}
+    for label, conn in mesh.elements.items():
+        extra = []
+        for i, j in C3D10_EDGES:
+            a, b = conn[i], conn[j]
+            edge = (a, b) if a < b else (b, a)
+            if edge not in midside:
+                pa, pb = nodes[a], nodes[b]
+                nodes[next_label] = tuple(0.5 * (u + v) for u, v in zip(pa, pb))
+                midside[edge] = next_label
+                next_label += 1
+            extra.append(midside[edge])
+        elements[label] = tuple(conn) + tuple(extra)
+    return Mesh(nodes=nodes, elements=elements)
+
+
 def mesh_with_node_budget(root, workdir: Path, s: SimSettings, log: dict) -> tuple[Mesh, float]:
-    """Mesh with VCAD, coarsening until node count (+1 reference point) <= max_nodes."""
+    """Mesh with VCAD (converting to C3D10 if requested), coarsening until the final node
+    count (+1 reference point) <= max_nodes."""
     size = s.mesh_size
     history = []
     for attempt in range(1, s.max_mesh_attempts + 1):
         inp, _, _ = gg.export_mesh(workdir, root, file_prefix="vcad_mesh", mesh_size=size)
         mesh = read_vcad_inp(inp)
+        if s.element_order == "quadratic" and mesh.elements:
+            mesh = to_quadratic(mesh)
         n = len(mesh.nodes)
         history.append({"attempt": attempt, "mesh_size_mm": round(size, 4),
                         "nodes": n, "elements": len(mesh.elements)})
@@ -274,8 +314,8 @@ def write_analysis_inp(path: Path, mesh: Mesh, inner: set, outer: set, s: SimSet
            "*Preprint, echo=NO, model=NO, history=NO, contact=NO", "*Node"]
     out += [f"{k}, {x:.8g}, {y:.8g}, {z:.8g}" for k, (x, y, z) in sorted(mesh.nodes.items())]
     out.append(f"{rp}, 0., 0., {z_mid:.8g}")
-    out.append("*Element, type=C3D4, elset=FLEXURE")
-    out += [f"{e}, {a}, {b}, {c}, {d}" for e, (a, b, c, d) in sorted(mesh.elements.items())]
+    out.append(f"*Element, type={ELEMENT_TYPES[s.element_order]}, elset=FLEXURE")
+    out += [f"{e}, " + ", ".join(str(n) for n in conn) for e, conn in sorted(mesh.elements.items())]
     out += ["*Nset, nset=INNER", _id_lines(inner), "*Nset, nset=OUTER", _id_lines(outer),
             "*Nset, nset=RP", str(rp),
             "*Surface, type=NODE, name=INNER_SURF", "INNER, 1.",
@@ -367,6 +407,7 @@ def run_pipeline(design: DesignParams, settings: SimSettings = None, workdir=Non
         print(f"[{design_id}] meshing (budget {s.max_nodes} nodes)")
         mesh, mesh_size = mesh_with_node_budget(root, workdir, s, results["mesh"])
         results["mesh"]["accepted_mesh_size_mm"] = mesh_size
+        results["mesh"]["element_type"] = ELEMENT_TYPES[s.element_order]
 
         stage = "mesh_check"
         inner, outer = check_mesh(mesh, mesh_size, s, results["mesh"])

@@ -32,6 +32,9 @@ mirror mass, actuator force, weights or limits in `config.py` does not need any 
 | `results.py` | CSV files, plots and the summary | No |
 | `beam_model.py` | The fast beam finite element model | No |
 | `check_one_spring.py` | Shows that "one spring x formula" matches the whole ring | No |
+| `dashboard.py`, `dashboard.html` | Live Pareto-front viewer in the browser | No |
+| `animate_pareto.py` | GIF / MP4 of how the front developed, for slides | No |
+| `monitor_data.py` | Reads and scores a results file for the two above | No |
 
 ## Setup (once)
 
@@ -62,6 +65,47 @@ Each run saves a folder in `results/`:
 - `all_evaluations.csv`: every design the run looked at, with errors
 - `pareto_front.png`: stress vs S, colored by cut length; the current design is the red star
 - `convergence.png`: how the run improved over time
+
+## Watching a run live (dashboard)
+
+In a second terminal, while `run.py` is running (or any time afterwards):
+
+```
+py -3.12 -m pipenv run python dashboard.py          # opens http://localhost:8050
+```
+
+- Pick any two axes (objectives, other results such as `k_axial` or `f1_Hz`, or design variables)
+  and whether lower or higher is better on each.
+- The orange line is the current front for those two axes. Orange rings mark the designs on the
+  Pareto front over all objectives (what NSGA-II is building), so on a 2-D plot some of them sit
+  away from the line.
+- Click a design (or a row in the table under the plot) to see its parameters, objectives and
+  PASS/FAIL for every constraint. "Copy as DesignParams" gives a line to paste into `flexure_pipeline.py`.
+- The slider and Play button replay how the front developed (one generation per frame by default).
+  "Follow live" jumps to new designs as they arrive (checked every 3 s).
+- The file menu switches between results files (beam / pipeline / different mesh settings);
+  Method and Run narrow the view to one method or one `run.py` call.
+
+The dashboard only reads the results files and scores them with `config.py`, so it never
+simulates anything and can be started and stopped at any time. Use `--dir` and `--config` to
+point it somewhere else and `--port` to change the port.
+
+## Animation for slides
+
+```
+py -3.12 -m pipenv run python animate_pareto.py                                  # stress vs S, GIF
+py -3.12 -m pipenv run python animate_pareto.py --x cut_length_mm --y S --out front_cut_S.gif
+py -3.12 -m pipenv run python animate_pareto.py --run 20261130_101500 --fps 4 --dpi 200
+py -3.12 -m pipenv run python animate_pareto.py --list-axes
+```
+
+One frame per generation (or `--by evaluation --step 24`), with a fixed colour scale and axes so
+frames line up, and a few extra frames holding the final front (`--hold`). Saving as `.mp4`
+needs ffmpeg on the PATH; `.gif` works without it.
+
+Since this change, every new record also saves `run_id` (which `run.py` call) and the
+NSGA-II / GA `generation`. Older results files still work: they show as run "earlier", and
+their animation uses `--by evaluation`.
 
 ## How the Abaqus pipeline is connected
 

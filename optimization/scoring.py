@@ -156,6 +156,10 @@ class Evaluator:
         self.n_new = 0             # new simulations in this run
         self.scale = None          # the current design's objective values (set by set_reference)
         self.reference = None
+        # Saved with every new record so the dashboard / animation can tell runs and
+        # generations apart. The algorithms set context (e.g. {"generation": 3}).
+        self.run_id = time.strftime("%Y%m%d_%H%M%S")
+        self.context = {}
         self.load_old_results()
 
     def make_key(self, design):
@@ -225,6 +229,8 @@ class Evaluator:
             "seconds": round(time.time() - start, 3),
             "tag": tag,
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "run_id": self.run_id,
+            "context": dict(self.context),
         }
 
 

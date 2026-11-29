@@ -3,3 +3,5 @@
 /Abaqus Automated Sim/run_001
 optimization/results/
 optimization/pipeline_runs/
+/__pycache__
+/optimization/__pycache__
