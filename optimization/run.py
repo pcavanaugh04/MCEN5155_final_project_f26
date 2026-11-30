@@ -20,6 +20,7 @@ import console_log
 from algorithms import ALGORITHMS
 from results import save_results
 from keep_awake import KeepAwake
+from publish import Publisher
 from scoring import DesignGrid, Evaluator, StopRun
 from simulations import make_simulation
 
@@ -152,6 +153,11 @@ def main():
 
     start = time.time()
     convergence, label = [], ""
+    # shared team dashboard: publish after every generation (in the background) and at the end
+    publisher = Publisher(cfg, args.config, results_file)
+    if publisher.enabled:
+        print(f"Publishing the dashboard to {publisher.folder} after every generation.")
+        ev.after_generation = publisher.publish_in_background
     awake = getattr(cfg, "KEEP_AWAKE", {"enabled": True, "display": True})
     try:
         if awake.get("enabled", True):
@@ -169,6 +175,7 @@ def main():
         ev.close()                # stop the PARALLEL_JOBS worker processes, if any
     print(f"\nRun time: {(time.time() - start) / 60:.1f} minutes")
     save_results(ev, folder, convergence, label, f"{args.method} with the {simulation_name} simulation")
+    publisher.finish()
 
 
 if __name__ == "__main__":

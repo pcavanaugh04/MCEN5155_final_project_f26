@@ -9,3 +9,5 @@ optimization/pipeline_runs/
 
 optimization/renders/
 *.jsonl
+optimization/publish.log
+*.pyc

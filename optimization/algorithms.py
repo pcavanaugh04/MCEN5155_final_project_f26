@@ -60,6 +60,8 @@ def random_search(ev, cfg, log):
             done += batch
             best = best_weighted_score(ev)
             log(f"  random: {done}/{n_total} designs, best weighted score J = {best}")
+            if getattr(ev, "after_generation", None):
+                ev.after_generation()
             if best is not None:
                 convergence.append((done, best))
     except BudgetReached as reason:
@@ -236,6 +238,8 @@ def run_with_pymoo(ev, cfg, log, method, warm_start=True):
                 name = "hypervolume"
             log(f"  {method}: generation {self.generation}, {name} = {progress}, "
                 f"new simulations so far = {ev.n_new}")
+            if getattr(ev, "after_generation", None):
+                ev.after_generation()        # e.g. publish to the shared folder (run.py)
             if progress is not None:
                 convergence.append((self.generation, progress))
 

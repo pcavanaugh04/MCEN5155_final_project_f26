@@ -36,6 +36,7 @@ mirror mass, actuator force, weights or limits in `config.py` does not need any 
 | `animate_pareto.py` | GIF / MP4 of how the front developed, for slides | No |
 | `monitor_data.py` | Reads and scores a results file for the two above | No |
 | `search_space.py` | Optional search in fractions of the buildable ranges (`RELATIVE_VARIABLES`) | No |
+| `publish.py` | Copies the dashboard and results to a shared folder (PUBLISH) | No |
 | `render_design.py` | VCAD pictures of designs (dashboard, Pareto contact sheet) | No |
 | `beam_warmup.py` | Fills the beam-model file with promising designs for the warm start | No |
 | `console_log.py`, `keep_awake.py` | Time stamps on console lines; no sleep during runs | No |
@@ -166,6 +167,26 @@ py -3.12 -m pipenv run python dashboard.py          # opens http://localhost:805
 The dashboard only reads the results files and scores them with `config.py`, so it never
 simulates anything and can be started and stopped at any time. Use `--dir` and `--config` to
 point it somewhere else and `--port` to change the port.
+
+## Shared dashboard for the team
+
+With `PUBLISH["folder"]` set in `config.py` (a OneDrive / Teams folder), `run.py` copies the
+results there after every generation and once more at the end, as a dashboard that needs no
+Python: teammates double-click `dashboard.html` in the shared folder (a browser and internet
+for the plotting library are all they need). It works when your computer is off, and an open
+page checks for a newer publish every minute.
+
+- It is the same dashboard (axes, front, design details, replay), scored with your `config.py`.
+  Pictures are published for the Pareto designs and the current design; other designs say so.
+- Publishing runs in a separate process, so the optimization never waits for it (about 2 s,
+  plus a few seconds per new Pareto picture). Problems are written to `publish.log`.
+- `data/` in the shared folder has the raw results file and the `config.py` it was scored
+  with, for anyone who wants the full dashboard: `python dashboard.py --dir <folder>/data
+  --config <folder>/data/config.py`.
+- Publish by hand at any time (e.g. after a run that was started before this was set up):
+  `py -3.12 -m pipenv run python publish.py`.
+
+Your own live dashboard (`python dashboard.py`) is unchanged.
 
 ## Animation for slides
 

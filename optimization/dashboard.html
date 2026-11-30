@@ -161,10 +161,15 @@
   </section>
 </main>
 
+<!-- Published snapshot (publish.py): the data comes from data.js next to this page.
+     When dashboard.py serves the page there is no data.js and this does nothing. -->
+<script src="data.js" onerror="this.remove()"></script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const POLL_MS = 3000;
+// STATIC: opened from a shared folder (publish.py) instead of from dashboard.py
+const STATIC = location.protocol === "file:" || !!window.EMBEDDED_DATA;
+const POLL_MS = STATIC ? 60000 : 3000;
 let DATA = null;          // last payload from /api/data
 let version = "";
 let selected = null;      // selected row index
@@ -407,11 +412,17 @@ function updateRenders(r) {
     return;
   }
   const views = [["ring", "whole flexure"], ["spring", "one spring"]];
+  const published = STATIC ? (DATA.renders || {})[r.key] : null;   // snapshot: only published pictures
+  if (STATIC && !published) {
+    box.innerHTML = `<div class="renders"><p class="note">No picture in this snapshot: pictures are published for
+      the Pareto designs and the current design.</p></div>`;
+    return;
+  }
   box.innerHTML = `<div class="renders">` + views.map(([view, caption]) => `
-      <figure data-view="${view}"><div class="status">Rendering…<br>(a few seconds the first time)</div>
+      <figure data-view="${view}"><div class="status">${STATIC ? "Loading…" : "Rendering…<br>(a few seconds the first time)"}</div>
         <figcaption>${caption}</figcaption></figure>`).join("") + `</div>`;
   views.forEach(([view]) => {
-    const url = `/api/render?view=${view}&design=${encodeURIComponent(key)}`;
+    const url = STATIC ? published[view] : `/api/render?view=${view}&design=${encodeURIComponent(key)}`;
     const figure = box.querySelector(`figure[data-view="${view}"]`);
     const img = new Image();
     img.alt = `${view} view of design #${r.index}`;
@@ -424,8 +435,8 @@ function updateRenders(r) {
     };
     img.onerror = async () => {
       if (box.dataset.key !== key) return;
-      let reason = "could not render";
-      try { reason = await (await fetch(url)).text(); } catch (e) {}
+      let reason = STATIC ? "the picture has not synced yet" : "could not render";
+      if (!STATIC) { try { reason = await (await fetch(url)).text(); } catch (e) {} }
       const status = figure.querySelector(".status");
       if (status) status.textContent = `No picture: ${reason}`;
     };
@@ -498,14 +509,34 @@ function syncGoal(axis) {
   if (o) $(axis + "Goal").value = o.goal;
 }
 let setupDone = false;
+// Snapshot mode: (re)load data.js with a script tag (pages opened from a file may not fetch).
+let staticLoads = 0;
+function loadStatic() {
+  if (staticLoads++ === 0 && window.EMBEDDED_DATA) return Promise.resolve(window.EMBEDDED_DATA);
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `data.js?t=${Date.now()}`;
+    script.onload = () => {
+      script.remove();
+      const data = window.EMBEDDED_DATA;
+      if (!data) reject(new Error("data.js is empty"));
+      else resolve(data.version === version ? {unchanged: true, version, published: data.published} : data);
+    };
+    script.onerror = () => { script.remove(); reject(new Error("data.js not found")); };
+    document.head.appendChild(script);
+  });
+}
+
 async function poll() {
   try {
     const file = $("fileSel").value || "";
-    const res = await fetch(`/api/data?file=${encodeURIComponent(file)}&version=${encodeURIComponent(version)}`);
-    const body = await res.json();
+    const body = STATIC ? await loadStatic() : await (await fetch(
+      `/api/data?file=${encodeURIComponent(file)}&version=${encodeURIComponent(version)}`)).json();
     if (body.error) throw new Error(body.error);
     $("liveDot").classList.add("on");
-    $("liveText").textContent = `live · checked ${new Date().toLocaleTimeString()}`;
+    $("liveText").textContent = STATIC
+      ? `snapshot published ${(body.published || DATA?.published || "?").slice(5, 16)} · checked ${new Date().toLocaleTimeString()}`
+      : `live · checked ${new Date().toLocaleTimeString()}`;
     if (!body.unchanged) {
       const oldTotal = DATA ? filtered().length : 0;
       const atEnd = !DATA || frame >= oldTotal;
@@ -525,7 +556,9 @@ async function poll() {
   } catch (err) {
     $("liveDot").classList.remove("on");
     $("liveText").textContent = "not connected";
-    showError(`Could not load data: ${err.message}. Is dashboard.py still running?`);
+    showError(STATIC
+      ? `Could not load data.js next to this page (${err.message}). Is the shared folder synced?`
+      : `Could not load data: ${err.message}. Is dashboard.py still running?`);
   }
   setTimeout(poll, POLL_MS);
 }

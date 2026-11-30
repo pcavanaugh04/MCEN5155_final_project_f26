@@ -178,6 +178,14 @@ MAX_NEW_EVALUATIONS = 2000      # stop a run after this many new simulations
 PARALLEL_JOBS = 4
 MAX_FAILURES_IN_A_ROW = 5      # stop a run when this many simulations in a row fail (tools
                                 # broken, not the designs); 0 = never stop. Run again to continue.
+# Shared dashboard for the team (publish.py): after every generation the results are copied to
+# this folder as a dashboard page that opens without Python (double-click dashboard.html), with
+# pictures of the Pareto designs. It runs in a separate process, so the optimization never
+# waits for it. "" = do not publish.
+PUBLISH = {
+    "folder": r"C:\Users\patri\OneDrive - UCB-O365\Courses\Fall 2026\MCEN 5155\Final Project\Dashboard_Source",
+    "render_pareto": True,      # make pictures of new Pareto designs (a few seconds each)
+}
 # Stop Windows from sleeping during a run (display=True also keeps the screen on, which
 # laptops with Modern Standby need: they sleep as soon as the screen turns off).
 KEEP_AWAKE = {"enabled": True, "display": True}
