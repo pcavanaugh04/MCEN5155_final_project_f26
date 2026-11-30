@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<!--
+  =====================================================================
+  MCEN 4155/5155 Automated Mechanical Design Synthesis: Final Project Report
+  Ring-flexure optimization (VCAD -> Abaqus -> NSGA-II)
+  =====================================================================
+  HOW TO EDIT (full guide: HOW_TO_EDIT.md)
+    * Text in [SQUARE BRACKETS] is a placeholder: replace it.
+    * Text WITHOUT brackets was drafted from the team's code (config.py,
+      flexure_pipeline.py, scoring.py, algorithms.py, README.md). Read it and
+      correct anything that changed.
+    * Notes like this one are invisible on the page.
+    * Images -> images/, videos -> videos/, code -> code/, slides -> presentation/.
+      Always use relative paths (images/x.png), never C:\Users\...
+    * Each placeholder figure says which script produces the real one.
+  =====================================================================
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>[Ring Flexure Optimization] | AMDS Final Project</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="#top">[Team Name]</a>
+  <nav aria-label="Sections">
+    <a href="#why">Why</a>
+    <a href="#design">What</a>
+    <a href="#pipeline">How</a>
+    <a href="#results">Results</a>
+    <a href="#reproduce">Reproduce</a>
+    <a href="#files">Files</a>
+  </nav>
+</header>
+
+<div class="layout">
+
+<aside class="toc" aria-label="Table of contents">
+  <p class="toc-title">Contents</p>
+  <ol>
+    <li><a href="#why">Motivation &amp; Background</a>
+      <ol>
+        <li><a href="#application">LADAR transponder</a></li>
+        <li><a href="#requirements">Flexure requirements</a></li>
+        <li><a href="#background">Design approaches</a></li>
+      </ol>
+    </li>
+    <li><a href="#design">The Flexure &amp; Design Space</a></li>
+    <li><a href="#formulation">Optimization Problem</a></li>
+    <li><a href="#pipeline">Simulation Pipeline</a>
+      <ol>
+        <li><a href="#geometry">Parametric geometry</a></li>
+        <li><a href="#meshing">Meshing</a></li>
+        <li><a href="#fea">Abaqus FE model</a></li>
+        <li><a href="#single-spring">Single-spring model</a></li>
+        <li><a href="#beam-model">Fast beam model</a></li>
+      </ol>
+    </li>
+    <li><a href="#optimization">Optimization Methods</a>
+      <ol>
+        <li><a href="#evaluator">Evaluation &amp; caching</a></li>
+        <li><a href="#nsga2">NSGA-II</a></li>
+        <li><a href="#warm-start">Warm start</a></li>
+        <li><a href="#other-methods">GA, random, SLSQP</a></li>
+        <li><a href="#infrastructure">Running it for hours</a></li>
+      </ol>
+    </li>
+    <li><a href="#fabrication">Design for Manufacture</a></li>
+    <li><a href="#results">Results</a></li>
+    <li><a href="#discussion">Discussion</a></li>
+    <li><a href="#conclusion">Conclusions &amp; Future Work</a></li>
+    <li><a href="#reproduce">How to Reproduce</a></li>
+    <li><a href="#files">Files &amp; Downloads</a></li>
+    <li><a href="#references">References</a></li>
+    <li><a href="#team">Team</a></li>
+  </ol>
+</aside>
+
+<main id="top">
+
+<!-- ================================ TITLE ================================ -->
+<section class="hero">
+  <p class="eyebrow">MCEN 4155/5155: Automated Mechanical Design Synthesis · Fall 2026</p>
+  <h1>[Automated Design of the Mirror Flexure for a Cat's-Eye LADAR Transponder]</h1>
+  <p class="subtitle">Parametric geometry, automated finite element analysis, and multi-objective genetic optimization</p>
+  <p class="authors">Anh Nguyen · Luka Riley · Patrick Cavanaugh · Erickson Kwak</p>
+
+  <figure class="hero-figure">
+    <!-- render_design.py of the chosen design, or a photo of the part -->
+    <img src="images/hero_placeholder.svg" alt="[Render of the selected flexure design]">
+    <figcaption>[The selected design: N springs of M folded beams cut from a 1 mm Ti-6Al-4V plate.]</figcaption>
+  </figure>
+
+  <div class="quicklinks">
+    <a class="btn" href="presentation/final_presentation.pdf">Presentation slides</a>
+    <a class="btn" href="code/">Source code</a>
+    <a class="btn" href="#reproduce">How to run it</a>
+  </div>
+
+  <div class="callout summary">
+    <h2 class="callout-title">Summary</h2>
+    <p>A mechanically modulated cat's-eye LADAR transponder encodes data by moving a mirror in and out of focus.
+    The flat titanium flexure that holds it must let the 5 g mirror move 80 µm along its axis while staying stiff sideways, surviving
+    fatigue, staying above 500 Hz, and remaining cheap to wire-EDM. We parameterized the flexure with five design variables,
+    built an automated pipeline that turns any design into an OpenVCAD geometry, a quadratic tetrahedral mesh, and an
+    Abaqus analysis with no human in the loop, and searched the design space with NSGA-II for the trade-off between
+    peak stress, lateral-to-axial stiffness ratio, and cut length. [Headline result with numbers, e.g. "The selected
+    design lowers peak stress by X % and raises S by Y % relative to the original design while meeting every constraint."]</p>
+  </div>
+</section>
+
+<!-- ================================ 1. WHY ================================ -->
+<section id="why">
+  <h2><span class="num">1</span> Motivation &amp; Background</h2>
+
+  <h3 id="application">1.1 The application: a mechanically modulated cat's-eye LADAR transponder</h3>
+  <p>One member of our team, Luka Riley, is developing a <strong>cat's-eye LADAR transponder</strong>: a small, passive
+  optical terminal that sends data back to a distant laser by modulating light that is already shining on it.
+  This is the idea behind a <em>modulating retroreflector</em> (MRR). A conventional free-space optical terminal (the
+  interrogator) illuminates the MRR with a continuous laser beam; the MRR reflects that beam straight back to its source
+  and imprints data on it. The remote end therefore needs no laser, gimbal, or pointing system of its own, which saves
+  size, weight, and power [1, 2].</p>
+  <p>A <em>cat's-eye</em> retroreflector is a lens with a mirror at its focal plane. Light entering the lens is
+  focused onto the mirror and returned along the direction it came from, over a wide range of incidence angles.
+  Published cat's-eye MRRs place an electro-optic modulator (e.g. a multiple-quantum-well device) or a MEMS mirror array
+  in the focal plane [1, 2]. Our transponder instead modulates the signal <strong>mechanically</strong>: it moves
+  the mirror along the optical axis. With the mirror at the focal point, the returned beam is tightly collimated and
+  strong. Moved out of focus, the returned light is scattered and the signal at the interrogator drops. Switching between
+  the focused and defocused states encodes the data.</p>
+
+  <figure class="wide">
+    <img src="images/lens_assembly.png" alt="Section view of the transponder lens assembly: ball lens on the left, mirror held by two flexures (red) behind it, piezo actuator, detector relay optics on the right">
+    <figcaption><strong>Figure 1.</strong> Section through the transponder optical assembly. Light enters from the left
+    through the lens and focuses on the mirror (orange). The mirror is suspended by flexures (red) and driven axially
+    by a piezo actuator (APA60SM). This project designs those flexures.</figcaption>
+  </figure>
+
+  <h3 id="requirements">1.2 What the flexure has to do</h3>
+  <p>The mirror must move <strong>80 µm</strong> along its axis to switch between focused and defocused states, and do it
+  at <strong>1 kHz or more</strong>. Conventional linkages, slides, and bearings cannot provide motion this small, this
+  fast, and this repeatable: friction and backlash alone are comparable to the stroke. The mirror is therefore mounted on
+  a <em>flexure</em>, a single monolithic part that guides motion by elastically bending thin members, with no friction,
+  backlash, or wear [3]. The flexure connects a fixed outer ring to an inner ring that holds the mirror; only the
+  region between the two rings is designed. It must be:</p>
+  <ul>
+    <li><strong>Soft axially</strong>, so the piezo actuator can push the mirror through the full 80 µm stroke.</li>
+    <li><strong>Stiff off-axis</strong>, so the mirror moves straight along the optical axis and does not shift sideways
+      (lateral error moves the focal spot and degrades the return signal).</li>
+    <li><strong>Low in peak stress</strong>: at 1 kHz the flexure sees about 3.6 million cycles per hour, so fatigue life,
+      not static strength, governs the design. With the material fixed, fatigue life is set directly by peak stress.</li>
+    <li><strong>Above the operating frequency</strong>: the first natural frequency must stay well above the drive
+      frequency, and the first mode should be the intended axial one.</li>
+    <li><strong>Cheap to manufacture</strong>: the part is cut by wire EDM, which is priced by cutting path length.
+      Every fold in a spring adds a U-shaped turn-around to that path.</li>
+  </ul>
+  <p>These goals compete. Long, thin beams spread the strain over more material, which lowers peak stress and axial
+  stiffness, but they also reduce lateral stiffness and add cut length. There is no single best design, only a set of
+  trade-offs.</p>
+
+  <h3 id="background">1.3 Background: from hand iteration to automated synthesis</h3>
+  <figure class="float-right">
+    <img src="images/reference_design_solidworks.png" alt="SolidWorks model of the original folded-beam flexure: twelve serpentine springs with three beams each between an inner and outer ring">
+    <figcaption><strong>Figure 2.</strong> The starting point: the original folded-beam flexure (SolidWorks), with 12
+    serpentine springs of 3 beams each.</figcaption>
+  </figure>
+  <p>Precision flexures of this kind are usually built from <strong>folded-beam (serpentine) springs</strong>.
+  Folding a long beam back and forth packs a large bending length into the narrow annulus between the rings, so a
+  given stroke is spread over more material: local strain stays low, and a large total deflection needs only a small
+  force. The original design (Figure 2) follows this pattern.</p>
+  <p>Traditionally, a flexure like this is designed by <strong>iteration between CAD and analysis</strong>: an engineer
+  picks dimensions, builds the model, meshes and simulates it, inspects stress and stiffness, adjusts, and repeats.
+  Each loop takes significant manual effort, so only a handful of designs are ever examined, and with several
+  interacting parameters the result depends heavily on intuition.</p>
+  <p>Structural optimization offers alternatives. <em>Topology optimization</em> lets the computer decide where material
+  goes within a design domain, e.g. the density-based SIMP method [5], and it has been extended to compliant mechanisms,
+  including genetic-algorithm approaches that combine discrete topology and continuous size variables [4]. For our
+  problem, however, the folded-beam topology is already well suited, and density-based results would need significant
+  reinterpretation to become a manufacturable EDM part. We therefore keep the folded-beam topology fixed and perform
+  <strong>parameter-based (size and shape) optimization</strong>: a genetic algorithm searches over the spring count,
+  number of beams, beam and connector thickness, and beam arc length, scoring every candidate with finite element
+  analysis.</p>
+  <p>What makes this practical is <strong>scripted geometry</strong>. We generate every design with OpenVCAD, so a
+  geometry is produced from five numbers by code rather than drawn by hand. The same script encodes the rules that make
+  a parameter combination invalid. For example, with 10 springs each spring gets 36° of the ring, so the beam arc
+  must be shorter than that or neighboring springs would intersect. OpenVCAD's native mesh export then feeds the
+  simulation directly. Together this turns the CAD-and-analysis loop into a fully automated one (Section 4) that an
+  optimizer can run hundreds of times.</p>
+  <!-- Optional: a short "how the plan changed since the proposal" note. Proposal had sheet thickness as a 6th variable
+       (fixed at 1 mm in the final), 3–30 springs, 1–19 folds, arc 20–120°, population 80 × 50 generations, and
+       arc length encoded as a fraction of the available angle (tried, then turned off; see Section 5.3). -->
+</section>
+
+<!-- ================================ 2. DESIGN ================================ -->
+<section id="design">
+  <h2><span class="num">2</span> The Flexure and Its Design Space</h2>
+  <figure class="wide">
+    <img src="images/flexure_anatomy_placeholder.svg" alt="[Annotated flexure: inner ring, outer ring, springs, beams, connectors]">
+    <figcaption><strong>Figure 3.</strong> [Flexure anatomy. The inner ring carries the mirror, the outer ring is bolted
+    to the frame, and identical springs in a circular pattern connect them. Each spring is a stack of concentric arc
+    beams joined at alternating ends by radial connectors.]</figcaption>
+  </figure>
+
+  <p>The flexure is cut from a 1 mm Ti-6Al-4V plate. The rings are fixed by the surrounding hardware; only the springs
+  between them are designed.</p>
+
+  <table>
+    <caption><strong>Table 1.</strong> Fixed values (not optimized)</caption>
+    <thead><tr><th>Quantity</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Inner ring (ID / OD)</td><td>28 / 31 mm</td></tr>
+      <tr><td>Outer ring (ID / OD)</td><td>42 / 45 mm</td></tr>
+      <tr><td>Plate thickness</td><td>1.0 mm</td></tr>
+      <tr><td>Material</td><td>Ti-6Al-4V: <em>E</em> = 114 GPa, ν = 0.34, ρ = 4430 kg/m³</td></tr>
+      <tr><td>Ultimate / endurance strength</td><td><em>S<sub>ut</sub></em> = 950 MPa, <em>S<sub>e</sub></em> = 510 MPa</td></tr>
+      <tr><td>Stroke</td><td>80 µm (axial)</td></tr>
+      <tr><td>Moving mass (mirror + inner ring)</td><td>5 g</td></tr>
+      <tr><td>Actuator force available</td><td>12 N</td></tr>
+    </tbody>
+  </table>
+
+  <figure class="float-right">
+    <img src="images/design_variables_placeholder.svg" alt="[One spring with the five design variables dimensioned]">
+    <figcaption><strong>Figure 4.</strong> [One spring with the five design variables labeled.]</figcaption>
+  </figure>
+  <p>Five variables define the springs. Each one is restricted to a grid of values that can actually be machined:</p>
+  <table class="params">
+    <caption><strong>Table 2.</strong> Design variables</caption>
+    <thead><tr><th>Variable</th><th>Range</th><th>Step</th><th>Values</th><th>Original</th></tr></thead>
+    <tbody>
+      <tr><td>Number of springs</td><td>9 – 24</td><td>3</td><td>6</td><td>12</td></tr>
+      <tr><td>Beams per spring (odd)</td><td>1 – 9</td><td>2</td><td>5</td><td>3</td></tr>
+      <tr><td>Beam thickness (in-plane)</td><td>0.3 – 1.5 mm</td><td>0.2 mm</td><td>7</td><td>0.5 mm</td></tr>
+      <tr><td>Beam arc length</td><td>10 – 35°</td><td>1°</td><td>26</td><td>25°</td></tr>
+      <tr><td>Connector thickness</td><td>0.3 – 3.0 mm</td><td>0.1 mm</td><td>28</td><td>0.5 mm</td></tr>
+    </tbody>
+  </table>
+  <p>That gives 152,880 combinations, but most of them cannot physically be built. Three geometric rules, the same ones the
+  geometry generator enforces, reject designs before any simulation is run:</p>
+  <ol>
+    <li><strong>Beams must not touch:</strong> the radial pitch between beam centerlines must be at least the beam
+    thickness plus a 0.2 mm gap. The fixed rings count as "virtual beams," so all <em>n<sub>b</sub></em> + 1 gaps are
+    equal.</li>
+    <li><strong>Springs must not touch:</strong> at least 5° between neighboring springs, i.e.
+    arc length ≤ 360°/<em>n<sub>s</sub></em> − 5°.</li>
+    <li><strong>Connectors stay slender:</strong> connector thickness ≤ 2 × beam thickness.</li>
+  </ol>
+  <p>Only <strong>16,368 of the 152,880 designs (10.7 %)</strong> pass all three rules. This shapes the optimizer
+  design (Section 5): random designs are mostly impossible to build.</p>
+</section>
+
+<!-- ================================ 3. FORMULATION ================================ -->
+<section id="formulation">
+  <h2><span class="num">3</span> The Optimization Problem</h2>
+  <p>We treat this as a <strong>multi-objective</strong> problem: rather than collapsing everything into one number, we
+  look for the set of designs where no objective can be improved without worsening another (the <em>Pareto
+  front</em>). Hard requirements are constraints, not objectives.</p>
+
+  <div class="equation">
+    <math display="block">
+      <mstyle displaystyle="true">
+      <mtable columnalign="right left">
+        <mtr>
+          <mtd><munder><mi>min</mi><mrow><mi mathvariant="bold" class="vec">x</mi><mo>∈</mo><mi mathvariant="script">X</mi></mrow></munder></mtd>
+          <mtd>
+            <mo stretchy="false">{</mo>
+            <msub><mi>σ</mi><mi>max</mi></msub><mo>,</mo><mspace width=".4em"/>
+            <mo>−</mo><mi>S</mi><mo>,</mo><mspace width=".4em"/>
+            <msub><mi>L</mi><mi>cut</mi></msub>
+            <mo stretchy="false">}</mo>
+          </mtd>
+        </mtr>
+        <mtr>
+          <mtd><mtext>subject to</mtext></mtd>
+          <mtd>
+            <msub><mi>F</mi><mi>act</mi></msub><mo>≤</mo><mn>12</mn><mtext>&#x2009;N</mtext><mo>,</mo><mspace width="1em"/>
+            <msub><mi>f</mi><mn>1</mn></msub><mo>≥</mo><mn>500</mn><mtext>&#x2009;Hz</mtext><mo>,</mo><mspace width="1em"/>
+            <mtext>mode 1 axial</mtext><mo>,</mo><mspace width="1em"/>
+            <msub><mi>n</mi><mi>f</mi></msub><mo>≥</mo><mn>1.5</mn>
+          </mtd>
+        </mtr>
+      </mtable>
+      </mstyle>
+    </math>
+    <span class="eq-num">(1)</span>
+  </div>
+  <p>Here <strong>x</strong> = (<em>n<sub>s</sub></em>, <em>n<sub>b</sub></em>, <em>t</em>, θ, <em>t<sub>c</sub></em>)
+  are the five variables and 𝒳 is the set of grid designs that pass the geometry rules. Each quantity is defined
+  below.</p>
+
+  <h3>Objectives</h3>
+  <p><strong>Peak stress σ<sub>max</sub></strong>: the largest von Mises stress in the flexure when the mirror is
+  pushed the full 80 µm (minimize).</p>
+  <p><strong>Stiffness ratio <em>S</em></strong>: how much stiffer the flexure is sideways than along the axis (maximize):</p>
+  <div class="equation">
+    <math display="block">
+      <mi>S</mi><mo>=</mo>
+      <mfrac><msub><mi>k</mi><mi>lat</mi></msub><msub><mi>k</mi><mi>ax</mi></msub></mfrac>
+      <mo>,</mo><mspace width="1.5em"/>
+      <msub><mi>k</mi><mi>lat</mi></msub><mo>=</mo><mi>min</mi><mo stretchy="false">(</mo>
+      <msub><mi>k</mi><mi>x</mi></msub><mo>,</mo><msub><mi>k</mi><mi>y</mi></msub><mo stretchy="false">)</mo>
+    </math>
+    <span class="eq-num">(2)</span>
+  </div>
+  <p><strong>Cut length <em>L</em><sub>cut</sub></strong>: total wire-EDM path, estimated from the layout. Every beam
+  and connector has two edges to cut (minimize):</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>L</mi><mi>cut</mi></msub><mo>=</mo><mn>2</mn><msub><mi>n</mi><mi>s</mi></msub>
+      <mrow><mo>[</mo>
+        <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><msub><mi>n</mi><mi>b</mi></msub></munderover>
+        <msub><mi>ρ</mi><mi>k</mi></msub><mi>θ</mi>
+        <mo>+</mo><mo stretchy="false">(</mo><msub><mi>n</mi><mi>b</mi></msub><mo>+</mo><mn>1</mn><mo stretchy="false">)</mo><mi>p</mi>
+      <mo>]</mo></mrow>
+      <mo>,</mo><mspace width="1.2em"/>
+      <mi>p</mi><mo>=</mo>
+      <mfrac><mrow><msub><mi>r</mi><mi>out</mi></msub><mo>−</mo><msub><mi>r</mi><mi>in</mi></msub><mo>+</mo><mi>t</mi></mrow>
+             <mrow><msub><mi>n</mi><mi>b</mi></msub><mo>+</mo><mn>1</mn></mrow></mfrac>
+      <mo>,</mo><mspace width="1.2em"/>
+      <msub><mi>ρ</mi><mi>k</mi></msub><mo>=</mo><msub><mi>r</mi><mi>in</mi></msub><mo>−</mo><mfrac><mi>t</mi><mn>2</mn></mfrac><mo>+</mo><mi>k</mi><mi>p</mi>
+    </math>
+    <span class="eq-num">(3)</span>
+  </div>
+  <p>where <em>r</em><sub>in</sub> = 15.5 mm and <em>r</em><sub>out</sub> = 21.0 mm are the ring faces, <em>t</em> is the
+  beam thickness, <em>p</em> is the radial pitch between beam centerlines (the rings count as virtual beams),
+  ρ<sub><em>k</em></sub> is the centerline radius of beam <em>k</em>, and θ is the arc length in radians.</p>
+
+  <h3>Constraints</h3>
+  <p><strong>Actuator force.</strong> The force needed to reach full stroke δ = 80 µm must not exceed the 12 N available:</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>F</mi><mi>act</mi></msub><mo>=</mo><msub><mi>k</mi><mi>ax</mi></msub><mspace width=".15em"/><mi>δ</mi>
+      <mo>≤</mo><mn>12</mn><mtext>&#x2009;N</mtext>
+    </math>
+    <span class="eq-num">(4)</span>
+  </div>
+  <p><strong>Natural frequency.</strong> Pipeline runs are static, so the frequency of each rigid-body mode of the mirror
+  is estimated from its stiffness. About a third of the spring mass <em>m<sub>s</sub></em> is added to the 5 g payload
+  <em>m<sub>p</sub></em> for the axial mode. The lowest mode must be ≥ 500 Hz <em>and</em> must be the axial one:</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>f</mi><mi>ax</mi></msub><mo>=</mo>
+      <mfrac><mn>1</mn><mrow><mn>2</mn><mi>π</mi></mrow></mfrac>
+      <msqrt><mfrac><msub><mi>k</mi><mi>ax</mi></msub><mrow><msub><mi>m</mi><mi>p</mi></msub><mo>+</mo><msub><mi>m</mi><mi>s</mi></msub><mo>/</mo><mn>3</mn></mrow></mfrac></msqrt>
+      <mo>,</mo><mspace width="1.5em"/>
+      <msub><mi>f</mi><mi>lat</mi></msub><mo>=</mo>
+      <mfrac><mn>1</mn><mrow><mn>2</mn><mi>π</mi></mrow></mfrac>
+      <msqrt><mfrac><msub><mi>k</mi><mi>lat</mi></msub><msub><mi>m</mi><mi>p</mi></msub></mfrac></msqrt>
+    </math>
+    <span class="eq-num">(5)</span>
+  </div>
+  <p><strong>Fatigue.</strong> The mirror cycles from 0 to full stroke, so the mean and alternating stresses are both
+  σ<sub>max</sub>/2. The modified Goodman criterion gives the safety factor:</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>n</mi><mi>f</mi></msub><mo>=</mo>
+      <msup><mrow><mo>(</mo>
+        <mfrac><msub><mi>σ</mi><mi>a</mi></msub><msub><mi>S</mi><mi>e</mi></msub></mfrac><mo>+</mo>
+        <mfrac><msub><mi>σ</mi><mi>m</mi></msub><msub><mi>S</mi><mi>ut</mi></msub></mfrac>
+      <mo>)</mo></mrow><mrow><mo>−</mo><mn>1</mn></mrow></msup>
+      <mo>≥</mo><mn>1.5</mn><mo>,</mo><mspace width="1.5em"/>
+      <msub><mi>σ</mi><mi>a</mi></msub><mo>=</mo><msub><mi>σ</mi><mi>m</mi></msub><mo>=</mo>
+      <mfrac><msub><mi>σ</mi><mi>max</mi></msub><mn>2</mn></mfrac>
+    </math>
+    <span class="eq-num">(6)</span>
+  </div>
+  <p>With the Ti-6Al-4V values this is equivalent to σ<sub>max</sub> ≤ 442 MPa.</p>
+
+  <div class="callout note">
+    <strong>The feasible window is narrow.</strong> Ignoring spring mass, Eq. (4) requires
+    <em>k</em><sub>ax</sub> ≤ 12 N / 0.08 mm = 150 N/mm, and Eq. (5) requires
+    <em>k</em><sub>ax</sub> ≥ (2π · 500 Hz)² · 5 g ≈ 49 N/mm. Every acceptable design has an axial stiffness between
+    about 49 and 150 N/mm, which is why most designs, even buildable ones, are infeasible.
+  </div>
+
+  <h3>Normalization</h3>
+  <p>Stress (~70 MPa), <em>S</em> (~2) and cut length (~700 mm) have very different magnitudes. Every objective is
+  divided by the original design's value, so the original design scores 1 on each. Constraints are written so that
+  <em>G</em> ≤ 0 means "pass" and <em>G</em> = 0.1 means "10 % over the limit":</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>F</mi><mi>i</mi></msub><mo>=</mo><mo>±</mo>
+      <mfrac><mrow><msub><mi>f</mi><mi>i</mi></msub><mo stretchy="false">(</mo><mi mathvariant="bold" class="vec">x</mi><mo stretchy="false">)</mo></mrow>
+             <mrow><msub><mi>f</mi><mi>i</mi></msub><mo stretchy="false">(</mo><msub><mi mathvariant="bold" class="vec">x</mi><mi>ref</mi></msub><mo stretchy="false">)</mo></mrow></mfrac>
+      <mo>,</mo><mspace width="1.2em"/>
+      <msub><mi>G</mi><mi>j</mi></msub><mo>=</mo><mfrac><msub><mi>g</mi><mi>j</mi></msub><msub><mi>g</mi><mrow><mi>j</mi><mo>,</mo><mi>lim</mi></mrow></msub></mfrac><mo>−</mo><mn>1</mn>
+      <mo>,</mo><mspace width="1.2em"/>
+      <mi>J</mi><mo>=</mo><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>w</mi><mi>i</mi></msub><msub><mi>F</mi><mi>i</mi></msub>
+    </math>
+    <span class="eq-num">(7)</span>
+  </div>
+  <p>The sign is negative for <em>S</em>, which is maximized. The weighted score <em>J</em> (weights 0.5 stress,
+  0.3 <em>S</em>, 0.2 cut length) is used only by the single-objective methods and to pick one design from the
+  Pareto front at the end. NSGA-II itself uses no weights. [Explain why you chose these weights.]</p>
+</section>
+
+<!-- ================================ 4. PIPELINE ================================ -->
+<section id="pipeline">
+  <h2><span class="num">4</span> The Automated Simulation Pipeline</h2>
+  <figure class="wide">
+    <img src="images/pipeline_flowchart.svg" alt="Flowchart: optimizer proposes a design, the geometry check rejects unbuildable designs, the cache reuses earlier results, new designs go through VCAD geometry, meshing and Abaqus, and the scores return to the optimizer">
+    <figcaption><strong>Figure 5.</strong> One design evaluation. Designs that break a geometry rule are rejected in
+    milliseconds; designs seen before are read from the cache; only new designs go through geometry, meshing and
+    Abaqus. Scores return to the optimizer.</figcaption>
+  </figure>
+  <p>One call to <code>run_pipeline(design)</code> in <code>flexure_pipeline.py</code> turns five numbers into
+  stiffnesses and a peak stress with no manual steps. Each stage reports a status (<code>success</code>,
+  <code>invalid_geometry</code>, <code>mesh_failed</code>, <code>solver_failed</code>, …) instead of crashing, so the
+  optimizer can penalize a bad design and keep going.</p>
+
+  <h3 id="geometry">4.1 Parametric geometry (OpenVCAD)</h3>
+  <p>Geometry is built in OpenVCAD, an implicit (signed-distance) modeling library, by
+  <code>geometry_generator.py</code>. Concentric annuli are intersected with a wedge to form the arc beams; rectangular
+  connectors are placed at alternating ends; the spring is patterned around the axis. Every concave corner where a
+  connector meets a beam or ring gets a 0.15 mm fillet, matched to wire-EDM corner precision, which also removes
+  the sharp corners where an FE model would show artificial stress spikes. [Add a sentence on why an implicit
+  representation suits automation: no CAD rebuild failures, any parameter set yields a valid solid.]</p>
+  <!-- Early versions exported STEP and built the model in Abaqus/CAE ("Abaqus Automated Sim/evaluate_flexure.py").
+       Mention it if you want to describe how the pipeline evolved. -->
+  <p>[Optional: how the pipeline evolved, e.g. the first version exported a STEP file and scripted Abaqus/CAE, which
+  was replaced by meshing directly from VCAD.]</p>
+
+  <h3 id="meshing">4.2 Meshing</h3>
+  <p>VCAD's mesher produces linear tetrahedra (C3D4), which are known to be far too stiff in bending. The pipeline
+  converts them to quadratic tetrahedra (C3D10) by adding a node at the midpoint of every edge. Production runs used a
+  0.1 mm mesh (about 100,000 nodes per spring). Before solving, the mesh is checked automatically:</p>
+  <ul>
+    <li>hub and ground interface nodes are found and must exist;</li>
+    <li>the hub and ground must be joined by one connected body (a union-find over the elements);</li>
+    <li>loose fragments, e.g. a thin beam that a coarse mesh cut through, are removed, and the design is
+      <strong>rejected if more than 2 % of the elements were dropped</strong>, since a spring with a missing piece would
+      give wrong scores.</li>
+  </ul>
+  <figure class="wide">
+    <img src="images/mesh_convergence_placeholder.svg" alt="[Mesh convergence plot]">
+    <figcaption><strong>Figure 6.</strong> [Mesh convergence of axial stiffness and peak stress versus mesh size, for C3D4
+    and C3D10. This justifies the 0.1 mm C3D10 choice.]</figcaption>
+  </figure>
+
+  <h3 id="fea">4.3 Abaqus finite element model</h3>
+  <figure class="float-right">
+    <img src="images/abaqus_setup_placeholder.svg" alt="[Single-spring mesh with boundary conditions]">
+    <figcaption><strong>Figure 7.</strong> [Model setup: hub coupled to a reference point, outer ring fixed.]</figcaption>
+  </figure>
+  <p>The pipeline writes the complete Abaqus input file itself:</p>
+  <ul>
+    <li><strong>Material:</strong> Ti-6Al-4V, linear elastic.</li>
+    <li><strong>Hub:</strong> all nodes inside the inner ring are kinematically coupled (all 6 DOF) to a reference point
+      on the axis, so the mirror moves as a rigid body.</li>
+    <li><strong>Ground:</strong> all nodes inside the outer ring are fixed (ENCASTRE).</li>
+    <li><strong>Load cases:</strong> three prescribed displacements of the reference point, with rotations held at zero,
+      run as linear perturbation steps in one job: AXIAL (0.08 mm), LAT_X and LAT_Y (0.01 mm).</li>
+  </ul>
+  <p>An Abaqus Python script reads the results file. Stiffness in each direction is the reaction force over the imposed
+  displacement, and the peak stress is the maximum integration-point von Mises stress in the AXIAL case:</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>k</mi><mi>d</mi></msub><mo>=</mo>
+      <mrow><mo>|</mo><mfrac><msub><mi>RF</mi><mi>d</mi></msub><msub><mi>U</mi><mi>d</mi></msub></mfrac><mo>|</mo></mrow>
+      <mo>,</mo><mspace width="1.5em"/><mi>d</mi><mo>∈</mo><mo stretchy="false">{</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>,</mo><mi>z</mi><mo stretchy="false">}</mo>
+    </math>
+    <span class="eq-num">(8)</span>
+  </div>
+  <figure class="wide">
+    <img src="images/stress_contour_placeholder.svg" alt="[von Mises stress contour, axial load case]">
+    <figcaption><strong>Figure 8.</strong> [von Mises stress at full stroke for the original design. Point out where
+    the peak occurs.]</figcaption>
+  </figure>
+
+  <h3 id="single-spring">4.4 The single-spring model</h3>
+  <p>The free Abaqus Learning Edition limits a model to 1,000 nodes, far too few to resolve 12 or more thin springs.
+  Because the rings are much stiffer than the springs, we treat them as rigid and simulate <strong>one</strong> spring
+  with the whole node budget. With <em>n</em> ≥ 3 equally spaced identical springs acting in parallel, and hub
+  rotation held fixed, the full-ring stiffness follows exactly from the single-spring stiffness
+  <em>k<sub>xx</sub></em>, <em>k<sub>yy</sub></em>, <em>k<sub>zz</sub></em>:</p>
+  <div class="equation">
+    <math display="block">
+      <msub><mi>k</mi><mi>ax</mi></msub><mo>=</mo><msub><mi>n</mi><mi>s</mi></msub><mspace width=".1em"/><msub><mi>k</mi><mi>zz</mi></msub>
+      <mo>,</mo><mspace width="1.5em"/>
+      <msub><mi>k</mi><mi>lat</mi></msub><mo>=</mo>
+      <mfrac><msub><mi>n</mi><mi>s</mi></msub><mn>2</mn></mfrac>
+      <mo stretchy="false">(</mo><msub><mi>k</mi><mi>xx</mi></msub><mo>+</mo><msub><mi>k</mi><mi>yy</mi></msub><mo stretchy="false">)</mo>
+    </math>
+    <span class="eq-num">(9)</span>
+  </div>
+  <p>The lateral formula averages the radial and tangential stiffness of a spring, since springs at different angles
+  present different directions to a sideways load. The peak axial stress is the same in every spring, so the
+  single-spring value is exact. We verified Eq. (9) against a model of the whole ring
+  (<code>check_one_spring.py</code>, Table 5).</p>
+  <p>This shortcut also saves simulations: designs that differ only in <em>n<sub>s</sub></em> share one spring, so the
+  result is reused and the stiffness scaled. This was exact against 65 Abaqus results and saved about 30 % of the
+  simulations in the first long run. We later had access to a full Abaqus license and kept the single-spring model
+  because it is faster.</p>
+
+  <h3 id="beam-model">4.5 Fast surrogate: 3-D beam finite element model</h3>
+  <p>A full pipeline run takes about 80 s, so we also wrote a beam finite element model (<code>beam_model.py</code>) that
+  scores a design in well under a second. Each arc and connector is divided into 3-D Euler–Bernoulli beam elements with
+  6 DOF per node; the outer ring is fixed and the inner ring plus mirror is one rigid body. The model returns the
+  6 × 6 stiffness at the hub, peak stress at full stroke, and the true natural frequencies and mode shapes from a
+  generalized eigenvalue problem <strong>K</strong>φ = ω²<strong>M</strong>φ.</p>
+  <p>The beam model was checked against hand calculations (Table 4) and is used to test optimizer settings quickly and
+  to seed the Abaqus search (Section 5.3). It is softer than converged Abaqus, so its stiffness is scaled by
+  1.55 (axial) and 1.47 (lateral) to match. It also ignores connector thickness.</p>
+</section>
+
+<!-- ================================ 5. OPTIMIZATION ================================ -->
+<section id="optimization">
+  <h2><span class="num">5</span> Optimization Methods</h2>
+
+  <h3 id="evaluator">5.1 Evaluation, caching and failure handling</h3>
+  <p>All methods score designs through the same <code>Evaluator</code>, so switching methods never changes how designs
+  are scored. Every simulated design is appended to a results file (JSON lines) whose name includes a hash of the
+  simulation settings. As a result:</p>
+  <ul>
+    <li>no design is ever simulated twice, and a second method reuses everything the first one found;</li>
+    <li>an interrupted run resumes where it stopped;</li>
+    <li>only raw simulation outputs are stored, so changing a limit, weight or the mirror mass re-scores every design
+      instantly, with no new simulations.</li>
+  </ul>
+  <table>
+    <caption><strong>Table 3.</strong> How each pipeline outcome is handled</caption>
+    <thead><tr><th>Pipeline result</th><th>Recorded as</th><th>Score given to optimizer</th></tr></thead>
+    <tbody>
+      <tr><td>success</td><td>ok</td><td>real scores</td></tr>
+      <tr><td>breaks a geometry rule</td><td>invalid_geometry</td><td>worst score, constraint penalty grows with how badly the rule is broken</td></tr>
+      <tr><td>mesh failed / &gt; 2 % dropped</td><td>mesh_failed</td><td>worst score</td></tr>
+      <tr><td>solver failed</td><td>failed</td><td>worst score; retried next run</td></tr>
+      <tr><td>no Abaqus license</td><td>(not recorded)</td><td>wait and retry the same design</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="nsga2">5.2 NSGA-II (main method)</h3>
+  <p>NSGA-II [6] is a genetic algorithm for multiple objectives. Each generation it ranks the population into
+  non-dominated fronts, prefers designs on better fronts, breaks ties by crowding distance (to keep the front spread
+  out), and creates children by crossover and mutation. Constraints are handled by constraint-domination: a feasible
+  design always beats an infeasible one, and between two infeasible designs the one with less total violation wins.
+  We used the pymoo implementation [7]:</p>
+  <ul>
+    <li>variables are integer positions on the design grid; simulated binary crossover and polynomial mutation
+      (η = 3) act on them as real numbers, and a rounding repair puts children back on the grid;</li>
+    <li>population 24, 20 generations (≈ 480 designs, ≈ 8 h at 1 min each before parallelism), duplicates eliminated;</li>
+    <li>progress is measured by the <strong>hypervolume</strong> [10] of the feasible front, with a reference point at
+      twice the original design's stress and cut length and zero <em>S</em>.</li>
+  </ul>
+
+  <h3 id="warm-start">5.3 Warm start from the beam model</h3>
+  <p>Because only ~11 % of the grid can be built and the stiffness window is narrow, a random first generation is
+  almost entirely infeasible and wastes hours of Abaqus time. Instead, the first generation is filled with the best
+  designs already known: first designs already simulated in Abaqus (by Pareto rank, then closest to feasible), then
+  designs found by a ~20 s NSGA-II run on the scaled beam model. In a test with three random seeds, the warm start found
+  about 6× more feasible designs by generation 5 (67 vs 11) and a slightly better final front. [Replace or confirm with
+  your own numbers.]</p>
+  <p>We also tried searching in "relative" variables (each variable as a fraction of the range the previous ones
+  allow), which removes all geometry rejections. It did not help: rejections cost no simulation time, and the
+  re-parameterization made crossover less effective.</p>
+
+  <h3 id="other-methods">5.4 Comparison methods</h3>
+  <ul>
+    <li><strong>Random search</strong>: 200 random grid designs. A baseline every other method must beat.</li>
+    <li><strong>Single-objective GA</strong>: the same genetic operators minimizing the weighted score <em>J</em>
+      (Eq. 7).</li>
+    <li><strong>SLSQP</strong> [8, 9]: a gradient-based sequential quadratic programming method. The integer variables
+      (<em>n<sub>s</sub></em>, <em>n<sub>b</sub></em>) are held fixed; the three continuous ones move smoothly, with
+      gradients from one-grid-step finite differences (stepping the other way when a step would leave the buildable
+      region). The final point is rounded onto the grid by checking all neighboring grid designs. An ε-constraint mode
+      maximizes <em>S</em> subject to σ<sub>max</sub> ≤ ε for ε = 40 … 100 MPa to trace a front.</li>
+  </ul>
+
+  <h3 id="infrastructure">5.5 Running it for hours</h3>
+  <p>Where the time goes for one design (~100k nodes): Abaqus ≈ 75 % (mostly start-up; the equation solver is
+  ≈ 16 s), VCAD meshing ≈ 18 %, reading results ≈ 6 %, Python &lt; 1 %. To make overnight runs practical:</p>
+  <ul>
+    <li><strong>Parallel jobs:</strong> the new designs of each generation run 4 at a time in separate processes and
+      folders (each job uses ~5 tokens from the group's shared 72-token license pool).</li>
+    <li><strong>Robustness:</strong> license outages wait and retry instead of failing designs; 5 failures in a row stop
+      the run cleanly (a broken tool chain would otherwise push the search away from good designs); the computer is
+      kept awake.</li>
+    <li><strong>Monitoring:</strong> a live browser dashboard shows the Pareto front for any two axes, each design's
+      geometry render and constraint pass/fail, and a replay of the front's evolution. It is also published to a shared
+      team folder after every generation.</li>
+  </ul>
+  <figure class="wide">
+    <img src="images/dashboard_placeholder.svg" alt="[Screenshot of the live optimization dashboard]">
+    <figcaption><strong>Figure 9.</strong> [Live dashboard during a run: Pareto front, selected design details and
+    geometry render.]</figcaption>
+  </figure>
+</section>
+
+<!-- ================================ 6. FABRICATION ================================ -->
+<section id="fabrication">
+  <h2><span class="num">6</span> Design for Manufacture</h2>
+  <p>The flexure is intended to be wire-EDM cut from plate. Manufacturing entered the design process in three places:
+  the 0.2 mm minimum gap between beams and 5° minimum between springs (geometry rules), the 0.15 mm corner fillets
+  (EDM corner precision), and cut length as an explicit objective, since EDM cost scales with path length.</p>
+  <figure class="float-right">
+    <img src="images/fabrication_placeholder.svg" alt="[Photo of the fabricated flexure]">
+    <figcaption><strong>Figure 10.</strong> [Machined part / test setup, if made.]</figcaption>
+  </figure>
+  <p>[If a part was made or quoted: vendor/process, how the STEP/DXF was exported from VCAD, cost or lead time,
+  measured stiffness vs predicted. If not: say so, and what would be needed.]</p>
+</section>
+
+<!-- ================================ 7. RESULTS ================================ -->
+<section id="results">
+  <h2><span class="num">7</span> Results</h2>
+
+  <h3>7.1 Verification</h3>
+  <table>
+    <caption><strong>Table 4.</strong> Beam model vs. hand calculation (<code>python beam_model.py</code>)</caption>
+    <thead><tr><th>Check</th><th>Hand calculation</th><th>Beam model</th><th>Error</th></tr></thead>
+    <tbody>
+      <tr><td>Cantilever tip stiffness 3<em>EI</em>/<em>L</em>³</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>Fixed-guided stiffness 12<em>EI</em>/<em>L</em>³</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>First bending frequency</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <caption><strong>Table 5.</strong> Single-spring formula (Eq. 9) vs. whole ring (<code>python check_one_spring.py</code>)</caption>
+    <thead><tr><th>Quantity</th><th>Whole ring</th><th>One spring × formula</th><th>Difference</th></tr></thead>
+    <tbody>
+      <tr><td><em>k</em><sub>ax</sub></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td><em>k</em><sub>lat</sub></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td><em>k</em><sub>tilt</sub></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.2 The Pareto front</h3>
+  <figure class="wide">
+    <video controls muted loop playsinline preload="metadata" poster="images/video_poster.svg">
+      <!-- python animate_pareto.py --out ../report/videos/pareto.mp4   (needs ffmpeg; .gif also works as an <img>) -->
+      <source src="videos/pareto_placeholder.mp4" type="video/mp4">
+      Your browser cannot play this video. <a href="videos/pareto_placeholder.mp4">Download it.</a>
+    </video>
+    <figcaption><strong>Video 1.</strong> [Evolution of the NSGA-II front, one frame per generation: peak stress vs.
+    <em>S</em>, colored by cut length. The red star is the original design.]</figcaption>
+  </figure>
+  <figure class="wide">
+    <img src="images/pareto_front_placeholder.svg" alt="[Final Pareto front]">
+    <figcaption><strong>Figure 11.</strong> [Final front. Describe its shape: which trade-off is steep and which is cheap.]</figcaption>
+  </figure>
+  <figure class="wide">
+    <img src="images/pareto_sheet_placeholder.svg" alt="[Renders of the Pareto-optimal designs]">
+    <figcaption><strong>Figure 12.</strong> [The Pareto designs. Point out patterns: e.g. which variables sit at their
+    bounds, how beams/springs trade off.]</figcaption>
+  </figure>
+
+  <h3>7.3 Comparing optimization methods</h3>
+  <div class="grid-2">
+    <figure>
+      <img src="images/convergence_placeholder.svg" alt="[Hypervolume vs generation]">
+      <figcaption><strong>(a)</strong> [NSGA-II hypervolume vs. generation]</figcaption>
+    </figure>
+    <figure>
+      <img src="images/methods_comparison_placeholder.svg" alt="[Comparison of methods]">
+      <figcaption><strong>(b)</strong> [Best <em>J</em> vs. designs evaluated, all methods]</figcaption>
+    </figure>
+  </div>
+  <p class="caption-standalone"><strong>Figure 13.</strong> [Convergence and method comparison.]</p>
+  <table>
+    <caption><strong>Table 6.</strong> Method comparison [same simulation and mesh settings for all]</caption>
+    <thead><tr><th>Method</th><th>New simulations</th><th>Feasible designs</th><th>Pareto designs</th><th>Hypervolume</th><th>Best <em>J</em></th><th>Wall time</th></tr></thead>
+    <tbody>
+      <tr><td>Random search</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>GA (weighted <em>J</em>)</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>SLSQP</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr class="best"><td>NSGA-II + warm start</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.4 Selected design vs. original</h3>
+  <table>
+    <caption><strong>Table 7.</strong> [Design chosen from the front by lowest <em>J</em>, or explain your choice]</caption>
+    <thead><tr><th></th><th>Original</th><th>Selected</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>Springs / beams</td><td>12 / 3</td><td>[ ]</td><td></td></tr>
+      <tr><td>Beam thickness / arc / connector</td><td>0.5 mm / 25° / 0.5 mm</td><td>[ ]</td><td></td></tr>
+      <tr><td>Peak stress σ<sub>max</sub> [MPa]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>Stiffness ratio <em>S</em></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>Cut length [mm]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>Actuator force [N] (≤ 12)</td><td>[ ]</td><td>[ ]</td><td></td></tr>
+      <tr><td><em>f</em><sub>1</sub> [Hz] (≥ 500) / mode</td><td>[ ]</td><td>[ ]</td><td></td></tr>
+      <tr><td>Goodman <em>n<sub>f</sub></em> (≥ 1.5)</td><td>[ ]</td><td>[ ]</td><td></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ================================ 8. DISCUSSION ================================ -->
+<section id="discussion">
+  <h2><span class="num">8</span> Discussion</h2>
+  <p>[Interpret the results: why do the best designs look the way they do? Which constraint was active? How much did
+  the warm start and the single-spring reuse matter in practice?]</p>
+  <p><strong>Frequency vs. actuator force.</strong> With a 5 g mirror, the original design's first frequency is only
+  about 630 Hz. Reaching 1.5 kHz would need <em>k</em><sub>ax</sub> ≈ 444 N/mm, i.e. about 35 N to push the mirror
+  80 µm, roughly three times the actuator's 12 N. Higher frequency targets need a stronger actuator or a lighter mirror;
+  no flexure geometry fixes this.</p>
+  <div class="callout warn">
+    <strong>Limitations.</strong>
+    <ul>
+      <li><strong>Tilt stiffness is not in the Abaqus model.</strong> <em>S</em> only covers sideways motion; tilt load
+        cases (hub rotations) would be needed to rule out a low tilt mode.</li>
+      <li><strong>Natural frequency is estimated</strong> from stiffness and mass (Eq. 5), not from an Abaqus modal
+        analysis. In the beam model this estimate is within about 0.3 % of a full eigenvalue analysis.</li>
+      <li><strong>Cut length is estimated</strong> from the layout (Eq. 3), not measured from the CAD.</li>
+      <li><strong>Rigid-ring assumption</strong> in the single-spring model.</li>
+      <li>[Anything else: stiffness-scale calibration of the beam model, limited number of generations, material data
+        not yet checked against a datasheet, ...]</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================================ 9. CONCLUSION ================================ -->
+<section id="conclusion">
+  <h2><span class="num">9</span> Conclusions &amp; Future Work</h2>
+  <ul>
+    <li>We built a fully automated geometry → mesh → Abaqus → score pipeline for a ring flexure and connected it to four
+      optimization methods.</li>
+    <li>[Main result with numbers: the selected design vs. the original.]</li>
+    <li>[Which method worked best and why: e.g. NSGA-II with warm start found N feasible Pareto designs in M simulations.]</li>
+    <li><strong>Next steps:</strong> add tilt load cases and an Abaqus frequency step; measure cut length from the
+      geometry; machine and test the selected design to validate the predicted stiffness.</li>
+  </ul>
+</section>
+
+<!-- ================================ 10. REPRODUCE ================================ -->
+<section id="reproduce">
+  <h2><span class="num">10</span> How to Reproduce Our Results</h2>
+  <div class="callout note">
+    <strong>No Abaqus?</strong> Every command below also runs with the fast beam model by adding
+    <code>--simulation beam</code>. It takes seconds and needs only Python.
+  </div>
+
+  <h3>Requirements</h3>
+  <ul>
+    <li>Windows (commands below use the <code>py</code> launcher; macOS/Linux use <code>python3.12</code>)</li>
+    <li>Python 3.12 and Pipenv (the repository's <code>Pipfile.lock</code> pins every package, including OpenVCAD)</li>
+    <li>For the full pipeline: Abaqus 2024 with a license. Set the path in <code>config.py →
+      PIPELINE["sim_settings"]["abaqus_cmd"]</code></li>
+    <li>Run time: ~80 s per new design on [CPU], 4 in parallel; a 24 × 20 NSGA-II run took [X h]</li>
+  </ul>
+
+  <h3>Setup (once)</h3>
+  <ol class="steps">
+    <li>Unzip <a href="code/">the code</a> and open a terminal in the repository folder.</li>
+    <li>Install Pipenv: <pre><code>py -m pip install --user pipenv</code></pre></li>
+    <li>Install the exact package versions: <pre><code>py -3.12 -m pipenv sync --dev</code></pre></li>
+    <li>Check it: <pre><code>py -3.12 -m pipenv run python -c "import pyvcad; print('OpenVCAD OK')"</code></pre></li>
+  </ol>
+
+  <h3>Run (from the <code>optimization/</code> folder)</h3>
+  <ol class="steps">
+    <li>Score the original design (beam model, then one real Abaqus run):
+      <pre><code>py -3.12 -m pipenv run python run.py check
+py -3.12 -m pipenv run python run.py check --simulation pipeline</code></pre></li>
+    <li>Run the main search (results go to <code>results/&lt;run name&gt;/</code>):
+      <pre><code>py -3.12 -m pipenv run python run.py nsga2 --name final_nsga2</code></pre></li>
+    <li>Run the comparison methods:
+      <pre><code>py -3.12 -m pipenv run python run.py random
+py -3.12 -m pipenv run python run.py ga
+py -3.12 -m pipenv run python run.py slsqp</code></pre></li>
+    <li>Watch progress live in a second terminal (opens <code>http://localhost:8050</code>):
+      <pre><code>py -3.12 -m pipenv run python dashboard.py</code></pre></li>
+    <li>Make the figures and animation used on this page:
+      <pre><code>py -3.12 -m pipenv run python animate_pareto.py --out pareto.mp4
+py -3.12 -m pipenv run python render_design.py --pareto --sheet pareto_designs.png</code></pre></li>
+    <li>Run the verification checks (Tables 4 and 5):
+      <pre><code>py -3.12 -m pipenv run python beam_model.py
+py -3.12 -m pipenv run python check_one_spring.py</code></pre></li>
+  </ol>
+  <p>Each run folder contains <code>summary.txt</code>, <code>pareto_designs.csv</code>, <code>all_evaluations.csv</code>,
+  <code>pareto_front.png</code> and <code>convergence.png</code>. All settings (variables, objectives, weights, limits)
+  are in <code>config.py</code>; changing limits or weights re-scores the cached designs without new simulations. To
+  start completely fresh, delete the <code>evaluations_*.jsonl</code> files.</p>
+
+  <h3>Code overview</h3>
+  <pre class="tree"><code>MCEN5155_final_project_f26/
+├── geometry_generator.py     OpenVCAD parametric flexure geometry + mesh export
+├── flexure_pipeline.py       one design: geometry → mesh → check → Abaqus → stiffness, stress
+├── abaqus_odb_reader.py      runs inside Abaqus Python; extracts U, RF, von Mises
+├── pipeline_demo.py          runs the pipeline on one design
+├── Pipfile, Pipfile.lock     exact Python environment
+└── optimization/
+    ├── config.py             ← all settings: variables, objectives, constraints, algorithms
+    ├── run.py                ← start here:  python run.py &lt;check|nsga2|ga|random|slsqp&gt;
+    ├── algorithms.py         NSGA-II, GA, random search, SLSQP, warm start
+    ├── scoring.py            geometry check, derived scores, caching, Pareto front
+    ├── simulations.py        beam model / Abaqus pipeline wrappers, single-spring reuse
+    ├── beam_model.py         fast 3-D beam FE surrogate (+ hand-calc checks)
+    ├── check_one_spring.py   verifies the single-spring formulas
+    ├── results.py            CSVs, plots, summary
+    ├── dashboard.py/.html    live Pareto viewer
+    ├── animate_pareto.py     GIF/MP4 of the front over generations
+    └── render_design.py      VCAD renders of designs</code></pre>
+</section>
+
+<!-- ================================ 11. FILES ================================ -->
+<section id="files">
+  <h2><span class="num">11</span> Files &amp; Downloads</h2>
+  <ul class="filelist">
+    <li><a href="presentation/final_presentation.pdf">Final presentation (PDF)</a></li>
+    <li><a href="presentation/final_presentation.pptx">Final presentation (PowerPoint, with embedded videos)</a></li>
+    <li><a href="[code/MCEN5155_final_project_f26.zip]">Complete source code (zip)</a></li>
+    <li><a href="[code/pareto_designs.csv]">Pareto-optimal designs (CSV)</a></li>
+    <li><a href="[code/all_evaluations.csv]">Every evaluated design (CSV)</a></li>
+    <li><a href="[https://github.com/your-team/your-repo]">GitHub repository (online copy, optional)</a></li>
+  </ul>
+</section>
+
+<!-- ================================ 12. REFERENCES ================================ -->
+<section id="references">
+  <h2><span class="num">12</span> References</h2>
+  <ol class="refs">
+    <li id="ref1">W. S. Rabinovich, P. G. Goetz, R. Mahon, E. Waluschka, D. S. Katzer, S. C. Binari, G. C. Gilbreath,
+      "A cat's eye multiple quantum-well modulating retro-reflector," <em>IEEE Photonics Technology Letters</em>,
+      vol. 15, no. 3, pp. 461–463, 2003.</li>
+    <li id="ref2">W. S. Rabinovich, P. G. Goetz, R. Mahon, L. Swingen, J. Murphy, G. C. Gilbreath, S. Binari,
+      E. Waluschka, "Performance of cat's eye modulating retro-reflectors for free-space optical communications,"
+      <em>Proc. SPIE</em> 5550, Free-Space Laser Communications IV, 2004.</li>
+    <li id="ref3">L. L. Howell, <em>Compliant Mechanisms</em>, Wiley, 2001.</li>
+    <li id="ref4">K.-J. Lu, S. Kota, "Topology and dimensional synthesis of compliant mechanisms using discrete
+      optimization," <em>Journal of Mechanical Design</em>, vol. 128, no. 5, pp. 1080–1091, 2006.</li>
+    <li id="ref5">O. Sigmund, "A 99 line topology optimization code written in Matlab," <em>Structural and
+      Multidisciplinary Optimization</em>, vol. 21, pp. 120–127, 2001.</li>
+    <li id="ref6">K. Deb, A. Pratap, S. Agarwal, T. Meyarivan, "A fast and elitist multiobjective genetic algorithm:
+      NSGA-II," <em>IEEE Transactions on Evolutionary Computation</em>, vol. 6, no. 2, pp. 182–197, 2002.</li>
+    <li id="ref7">J. Blank, K. Deb, "pymoo: Multi-Objective Optimization in Python," <em>IEEE Access</em>, vol. 8,
+      pp. 89497–89509, 2020.</li>
+    <li id="ref8">D. Kraft, "A software package for sequential quadratic programming," DFVLR-FB 88-28, German Aerospace
+      Center, 1988.</li>
+    <li id="ref9">P. Virtanen et al., "SciPy 1.0: fundamental algorithms for scientific computing in Python,"
+      <em>Nature Methods</em>, vol. 17, pp. 261–272, 2020.</li>
+    <li id="ref10">E. Zitzler, L. Thiele, "Multiobjective evolutionary algorithms: a comparative case study and the
+      strength Pareto approach," <em>IEEE Transactions on Evolutionary Computation</em>, vol. 3, no. 4, pp. 257–271, 1999.</li>
+    <li id="ref11">[OpenVCAD: citation / URL from the Matter Assembly Computation Lab.]</li>
+    <li id="ref12">Dassault Systèmes, <em>Abaqus 2024 Documentation</em>.</li>
+    <li id="ref13">R. G. Budynas, J. K. Nisbett, <em>Shigley's Mechanical Engineering Design</em>, McGraw-Hill
+      (modified Goodman fatigue criterion).</li>
+    <li id="ref14">[Ti-6Al-4V datasheet used for <em>S<sub>ut</sub></em>, <em>S<sub>e</sub></em>, <em>E</em>.]</li>
+  </ol>
+</section>
+
+<!-- ================================ 13. TEAM ================================ -->
+<section id="team">
+  <h2><span class="num">13</span> Team &amp; Contributions</h2>
+  <table>
+    <thead><tr><th>Team member</th><th>Contributions</th></tr></thead>
+    <tbody>
+      <tr><td>Anh Nguyen</td><td>[Contributions]</td></tr>
+      <tr><td>Luka Riley</td><td>[Contributions, e.g. LADAR transponder system design and requirements]</td></tr>
+      <tr><td>Patrick Cavanaugh</td><td>[Contributions]</td></tr>
+      <tr><td>Erickson Kwak</td><td>[Contributions]</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  <p>MCEN 4155/5155 Automated Mechanical Design Synthesis · University of Colorado Boulder · Fall 2026</p>
+  <p><a href="#top">Back to top ↑</a></p>
+</footer>
+
+</main>
+</div>
+
+<script src="js/page.js"></script>
+</body>
+</html>

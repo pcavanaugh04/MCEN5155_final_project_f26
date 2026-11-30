@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+<rect width="800" height="500" fill="#eef1f5"/>
+<rect x="8" y="8" width="784" height="484" fill="none" stroke="#9aa6b5" stroke-width="3" stroke-dasharray="14 10" rx="10"/>
+<text x="50%" y="46%" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="33" font-weight="700" fill="#5b6778">PHOTO</text>
+<text x="50%" y="58%" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17" fill="#7a8596">Wire-EDM part / test setup (if made)</text>
+</svg>

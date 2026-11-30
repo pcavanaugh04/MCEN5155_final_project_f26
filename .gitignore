@@ -11,3 +11,5 @@ optimization/renders/
 *.jsonl
 optimization/publish.log
 *.pyc
+
+.DS_Store

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520">
+<rect width="900" height="520" fill="#eef1f5"/>
+<rect x="8" y="8" width="884" height="504" fill="none" stroke="#9aa6b5" stroke-width="3" stroke-dasharray="14 10" rx="10"/>
+<text x="50%" y="46%" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="37" font-weight="700" fill="#5b6778">SCREENSHOT</text>
+<text x="50%" y="58%" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="19" fill="#7a8596">Live dashboard (dashboard.py) during a run</text>
+</svg>

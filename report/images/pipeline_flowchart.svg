@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" viewBox="0 0 1000 620" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5563"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#2f5d8a;stroke-width:2;rx:10}
+      .opt{fill:#e8eff7;stroke:#2f5d8a;stroke-width:2}
+      .sim{fill:#f6f8fa;stroke:#5f6b7a;stroke-width:1.6}
+      .skip{fill:#fdf3e3;stroke:#a15c07;stroke-width:1.6}
+      .t{font-size:15px;font-weight:700;fill:#1f2933}
+      .s{font-size:12.5px;fill:#5f6b7a}
+      .l{font-size:12px;fill:#a15c07;font-weight:700}
+      .g{font-size:13px;font-weight:700;fill:#2f5d8a;letter-spacing:.06em}
+      line,path.c{stroke:#4a5563;stroke-width:1.8;fill:none}
+    </style>
+  </defs>
+
+  <!-- Optimizer -->
+  <rect class="opt" x="30" y="30" width="250" height="110" rx="10"/>
+  <text class="t" x="155" y="60" text-anchor="middle">Optimizer</text>
+  <text class="s" x="155" y="82" text-anchor="middle">NSGA-II (main) · GA · Random · SLSQP</text>
+  <text class="s" x="155" y="101" text-anchor="middle">pymoo / SciPy, integer design grid</text>
+  <text class="s" x="155" y="120" text-anchor="middle">warm start from beam model</text>
+
+  <!-- Design -->
+  <rect class="box" x="370" y="30" width="250" height="110" rx="10"/>
+  <text class="t" x="495" y="60" text-anchor="middle">Candidate design</text>
+  <text class="s" x="495" y="82" text-anchor="middle">n_springs, n_beams,</text>
+  <text class="s" x="495" y="101" text-anchor="middle">beam_thickness, beam_arc_length,</text>
+  <text class="s" x="495" y="120" text-anchor="middle">connector_thickness</text>
+
+  <!-- Geometry check -->
+  <rect class="box" x="710" y="30" width="260" height="110" rx="10"/>
+  <text class="t" x="840" y="60" text-anchor="middle">Geometry check</text>
+  <text class="s" x="840" y="82" text-anchor="middle">beam gap ≥ t + 0.2 mm</text>
+  <text class="s" x="840" y="101" text-anchor="middle">spring spacing ≥ 5°</text>
+  <text class="s" x="840" y="120" text-anchor="middle">connector ≤ 2 × beam thickness</text>
+
+  <line x1="280" y1="85" x2="366" y2="85" marker-end="url(#a)"/>
+  <line x1="620" y1="85" x2="706" y2="85" marker-end="url(#a)"/>
+
+  <!-- rejected -->
+  <rect class="skip" x="770" y="168" width="200" height="50" rx="8"/>
+  <text class="l" x="870" y="190" text-anchor="middle">fails → worst score</text>
+  <text class="s" x="870" y="207" text-anchor="middle">(no simulation, ms)</text>
+  <line x1="900" y1="140" x2="900" y2="165" marker-end="url(#a)"/>
+
+  <!-- cache -->
+  <rect class="box" x="710" y="250" width="260" height="90" rx="10"/>
+  <text class="t" x="840" y="278" text-anchor="middle">Results cache (.jsonl)</text>
+  <text class="s" x="840" y="300" text-anchor="middle">seen before? → reuse</text>
+  <text class="s" x="840" y="319" text-anchor="middle">same spring, other n_springs → scale k</text>
+  <line x1="780" y1="140" x2="780" y2="246" marker-end="url(#a)"/>
+  <text class="s" x="788" y="234">passes</text>
+
+  <!-- Simulation group -->
+  <rect x="30" y="230" width="640" height="230" rx="14" fill="none" stroke="#9aa6b5" stroke-dasharray="7 6"/>
+  <text class="g" x="50" y="256">SIMULATION · flexure_pipeline.py (~80 s per design)</text>
+
+  <rect class="sim" x="50" y="275" width="185" height="80" rx="8"/>
+  <text class="t" x="142" y="302" text-anchor="middle">1 · Geometry</text>
+  <text class="s" x="142" y="322" text-anchor="middle">OpenVCAD implicit,</text>
+  <text class="s" x="142" y="339" text-anchor="middle">0.15 mm fillets, 1 spring</text>
+
+  <rect class="sim" x="255" y="275" width="185" height="80" rx="8"/>
+  <text class="t" x="347" y="302" text-anchor="middle">2 · Mesh + check</text>
+  <text class="s" x="347" y="322" text-anchor="middle">VCAD tets → C3D10</text>
+  <text class="s" x="347" y="339" text-anchor="middle">one connected body</text>
+
+  <rect class="sim" x="460" y="275" width="190" height="80" rx="8"/>
+  <text class="t" x="555" y="302" text-anchor="middle">3 · Abaqus solve</text>
+  <text class="s" x="555" y="322" text-anchor="middle">Ti-6Al-4V, hub coupled,</text>
+  <text class="s" x="555" y="339" text-anchor="middle">AXIAL / LAT_X / LAT_Y</text>
+
+  <line x1="235" y1="315" x2="251" y2="315" marker-end="url(#a)"/>
+  <line x1="440" y1="315" x2="456" y2="315" marker-end="url(#a)"/>
+
+  <rect class="sim" x="150" y="375" width="400" height="68" rx="8"/>
+  <text class="t" x="350" y="400" text-anchor="middle">4 · Read ODB → k = |RF/U|, peak von Mises</text>
+  <text class="s" x="350" y="421" text-anchor="middle">k_axial = n·k_zz,  k_lat = (n/2)(k_xx + k_yy)</text>
+  <path class="c" d="M555,355 L555,365 L350,365 L350,371" marker-end="url(#a)"/>
+
+  <!-- new design into sim -->
+  <path class="c" d="M710,295 L690,295 L690,215 L142,215 L142,271" marker-end="url(#a)"/>
+  <text class="s" x="420" y="208" text-anchor="middle">new design (up to 4 in parallel)</text>
+
+  <!-- Scores -->
+  <rect class="opt" x="30" y="495" width="640" height="100" rx="10"/>
+  <text class="t" x="350" y="522" text-anchor="middle">Scoring (scoring.py)</text>
+  <text class="s" x="350" y="545" text-anchor="middle">Objectives: min σ_max · max S = k_lat / k_ax · min EDM cut length</text>
+  <text class="s" x="350" y="565" text-anchor="middle">Constraints: actuator force ≤ 12 N · f₁ ≥ 500 Hz · first mode axial · Goodman SF ≥ 1.5</text>
+  <text class="s" x="350" y="584" text-anchor="middle">normalized by the reference design → F, G, J</text>
+  <line x1="350" y1="443" x2="350" y2="491" marker-end="url(#a)"/>
+
+  <!-- cache hit into scoring -->
+  <path class="c" d="M840,340 L840,545 L674,545" marker-end="url(#a)"/>
+  <text class="s" x="848" y="440">cached / reused</text>
+
+  <!-- back to optimizer -->
+  <path class="c" d="M30,545 L12,545 L12,85 L26,85" marker-end="url(#a)"/>
+
+  <!-- dashboard -->
+  <rect class="box" x="710" y="560" width="260" height="46" rx="8"/>
+  <text class="s" x="840" y="588" text-anchor="middle">live dashboard · Pareto animation</text>
+  <path class="c" d="M840,545 L840,556" marker-end="url(#a)"/>
+</svg>
