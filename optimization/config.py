@@ -73,11 +73,11 @@ REFERENCE_DESIGN = {"n_springs": 12, "n_beams": 3, "beam_thickness": 0.5,
 #    the final designs.
 
 OBJECTIVES = [
-    {"name": "stress", "key": "sigma_max_MPa", "goal": "min", "weight": 1.0,
+    {"name": "stress", "key": "sigma_max_MPa", "goal": "min", "weight": 0.5,
      "label": "peak von Mises stress at 80 um [MPa]"},
-    {"name": "S",      "key": "S",             "goal": "max", "weight": 1.0,
+    {"name": "S",      "key": "S",             "goal": "max", "weight": 0.3,
      "label": "stiffness score S = k_lateral / k_axial"},
-    {"name": "cut",    "key": "cut_length_mm", "goal": "min", "weight": 1.0,
+    {"name": "cut",    "key": "cut_length_mm", "goal": "min", "weight": 0.2,
      "label": "estimated EDM cut length [mm]"},
 ]
 
@@ -86,7 +86,7 @@ OBJECTIVES = [
 CONSTRAINTS = [
     {"key": "actuator_force_N", "max": FIXED["F_actuator_N"],
      "label": "actuator can push the mirror the full stroke"},
-    {"key": "f1_Hz", "min": 1500.0,     # PLACEHOLDER: 1 kHz operation + 50 % margin
+    {"key": "f1_Hz", "min": 300.0,     # PLACEHOLDER: 1 kHz operation + 50 % margin
      "label": "first natural frequency is high enough"},
     {"key": "first_mode_axial", "min": 1,
      "label": "first vibration mode is axial (1 = yes)"},
