@@ -169,7 +169,7 @@ def allowed_range(name, design, fixed=FIXED):
 
 # 7. Algorithm settings
 SEED = 1                        # same seed = same random numbers = same results
-MAX_NEW_EVALUATIONS = 2000      # stop a run after this many new simulations
+MAX_NEW_EVALUATIONS = 3000      # stop a run after this many new simulations
 # Designs simulated at the same time (Abaqus pipeline only; the beam model is fast anyway).
 # Each Abaqus job uses about 5 license tokens of the group's shared pool (72 "standard"
 # tokens), so 4 jobs use ~20. Check free tokens with:
@@ -190,7 +190,7 @@ PUBLISH = {
 # laptops with Modern Standby need: they sleep as soon as the screen turns off).
 KEEP_AWAKE = {"enabled": True, "display": True}
 
-NSGA2 = {"pop_size": 24, "n_gen": 20}     # about 480 designs (about 8 hours at 1 minute each)
+NSGA2 = {"pop_size": 50, "n_gen": 100}     # about 480 designs (about 8 hours at 1 minute each)
 GA = {"pop_size": 24, "n_gen": 20}        # single objective: the weighted score
 
 # First generation of nsga2 / ga. Instead of starting from random designs, start from the best
