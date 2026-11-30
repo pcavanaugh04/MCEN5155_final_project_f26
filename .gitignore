@@ -3,3 +3,11 @@
 /Abaqus Automated Sim/run_001
 optimization/results/
 optimization/pipeline_runs/
+/optimization/renders
+/__pycache__
+/optimization/__pycache__
+
+optimization/renders/
+*.jsonl
+optimization/publish.log
+*.pyc

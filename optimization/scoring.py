@@ -30,6 +30,13 @@ class BudgetReached(Exception):
     """Raised when a run has done MAX_NEW_EVALUATIONS new simulations."""
 
 
+class StopRun(BudgetReached):
+    """Raised to end a run cleanly (results so far are saved) when continuing would only
+    record failures: the Abaqus license stayed unavailable, or too many designs in a row
+    failed. The algorithms handle it like BudgetReached. The design being simulated is not
+    recorded, so it is simulated again next time."""
+
+
 class DesignGrid:
     """Every variable can only take the values low, low + step, ..., high.
     The algorithms work with whole-number positions on this grid (0, 1, 2, ...),
@@ -151,11 +158,20 @@ class Evaluator:
         self.results_file = results_file
         self.log = log
         self.grid = DesignGrid(cfg.VARIABLES)
+        # what the genetic algorithms search (the grid, or fractions of the buildable ranges)
+        from search_space import make_search_space
+        self.space = make_search_space(cfg, self.grid)
         self.records = {}          # every design we know about: key -> record
         self.keys_this_run = []    # designs looked at in this run, in order
         self.n_new = 0             # new simulations in this run
         self.scale = None          # the current design's objective values (set by set_reference)
         self.reference = None
+        # Saved with every new record so the dashboard / animation can tell runs and
+        # generations apart. The algorithms set context (e.g. {"generation": 3}).
+        self.run_id = time.strftime("%Y%m%d_%H%M%S")
+        self.context = {}
+        self.failures_in_a_row = 0   # simulations that failed one after another (see evaluate)
+        self.pool = None             # worker processes for PARALLEL_JOBS (made when first needed)
         self.load_old_results()
 
     def make_key(self, design):
@@ -189,30 +205,137 @@ class Evaluator:
             if self.n_new >= self.cfg.MAX_NEW_EVALUATIONS:
                 raise BudgetReached(f"reached MAX_NEW_EVALUATIONS = {self.cfg.MAX_NEW_EVALUATIONS}")
             self.n_new += 1
-            self.records[key] = self.simulate(design, key, tag)
-            self.save_record(self.records[key])
+            self.add_record(self.simulate(design, key, tag))
         self.keys_this_run.append(key)
         return self.score(self.records[key])
 
-    def evaluate_many(self, designs, tag=""):
-        results = []
-        for design in designs:
-            results.append(self.evaluate(design, tag))
-        return results
+    def count_failures(self, record):
+        """Stop the run after MAX_FAILURES_IN_A_ROW simulations in a row failed. One failure
+        is usually the design; many in a row usually means the tools are broken (Abaqus,
+        VCAD, disk full, ...). Every failure gets the worst score, so carrying on would steer
+        the algorithm away from good designs. Failed designs are simulated again next run."""
+        if record["raw"].get("reused_from"):
+            return                      # copied from an earlier simulation, not a new tool run
+        if record["status"] == "ok":
+            self.failures_in_a_row = 0
+        elif record["status"] in ("failed", "mesh_failed"):
+            self.failures_in_a_row += 1
+        # invalid_geometry never reaches the tools, so it does not count either way
+        limit = getattr(self.cfg, "MAX_FAILURES_IN_A_ROW", 0)
+        if limit and self.failures_in_a_row >= limit:
+            raise StopRun(f"{self.failures_in_a_row} simulations in a row failed (MAX_FAILURES_IN_A_ROW = "
+                          f"{limit}). Last error: {str(record['raw'].get('error', ''))[:300]}. "
+                          "Fix the problem and run the same command again to continue.")
 
-    def simulate(self, design, key, tag):
-        """Geometry check first (fast). Only designs that can be built are simulated."""
+    def evaluate_many(self, designs, tag=""):
+        """Score several designs (e.g. one generation). With PARALLEL_JOBS > 1 and a simulation
+        that supports it (the Abaqus pipeline), new designs are simulated several at a time in
+        worker processes. Designs that share a simulation (e.g. the same spring with a different
+        n_springs) are simulated once and the others reuse it. Same results as one at a time."""
+        jobs = int(getattr(self.cfg, "PARALLEL_JOBS", 1) or 1)
+        if jobs > 1 and hasattr(self.simulation, "make_pool"):
+            self.simulate_new_in_parallel(designs, tag, jobs)
+        return [self.evaluate(design, tag) for design in designs]   # everything is cached now
+
+    def simulate_new_in_parallel(self, designs, tag, jobs):
+        from concurrent.futures import FIRST_COMPLETED, wait
+        # new designs, once each, in order
+        todo, seen = [], set()
+        for design in designs:
+            key = self.make_key(design)
+            if key not in self.records and key not in seen:
+                seen.add(key)
+                todo.append((key, design))
+        room = self.cfg.MAX_NEW_EVALUATIONS - self.n_new
+        todo = todo[:max(room, 0)]          # evaluate() raises BudgetReached for the rest
+        # designs that can reuse another one's simulation wait for it (they cost nothing then)
+        share = getattr(self.simulation, "share_key", lambda d: None)
+        leaders, groups = [], set()
+        for key, design in todo:
+            group = share(design) or key
+            if group not in groups:
+                groups.add(group)
+                leaders.append((key, design))
+        if self.pool is None:
+            self.pool = self.simulation.make_pool(jobs)
+        running, stop = {}, None
+        queue = list(leaders)
+        while queue or running:
+            while queue and len(running) < jobs and stop is None:
+                key, design = queue.pop(0)
+                self.n_new += 1                     # counted like evaluate() does (every new design)
+                record = self.try_without_simulating(design, key, tag)
+                if record is not None:              # geometry rejected or reused: no job needed
+                    self.add_record(record)
+                    continue
+                running[self.simulation.submit(self.pool, design)] = (key, design, time.time())
+            if not running:
+                break
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in done:
+                key, design, start = running.pop(future)
+                try:
+                    raw = future.result()
+                except StopRun as reason:           # no license: not recorded, stop after the rest
+                    self.n_new -= 1
+                    stop = stop or reason
+                    continue
+                except Exception as error:
+                    raw = {"status": "failed", "error": f"{type(error).__name__}: {error}"}
+                try:
+                    self.add_record(self.make_record(design, key, tag, raw, self.margins(design), start))
+                except StopRun as reason:           # too many failures in a row
+                    stop = stop or reason
+        if stop is not None:
+            raise stop
+
+    def add_record(self, record):
+        self.records[record["key"]] = record
+        self.save_record(record)
+        self.keys_this_run.append(record["key"])   # also if the run stops before evaluate() sees it
+        self.count_failures(record)
+
+    def close(self):
+        """Stop the worker processes (if any). Called at the end of a run."""
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+            self.pool = None
+
+    def margins(self, design):
+        return self.cfg.geometry_check(design, self.cfg.FIXED)
+
+    def try_without_simulating(self, design, key, tag):
+        """A record for a design that needs no simulation: it breaks a geometry rule, or the
+        simulation can reuse an earlier result (simulation.reuse). Otherwise None."""
         start = time.time()
-        margins = self.cfg.geometry_check(design, self.cfg.FIXED)
+        margins = self.margins(design)
         broken = [rule for rule in margins if margins[rule] < 0]
         if broken:
             messages = [f"{rule} short by {-margins[rule]:.3g} mm" for rule in broken]
             raw = {"status": "invalid_geometry", "error": "; ".join(messages)}
-        else:
-            try:
-                raw = self.simulation.run(design)
-            except Exception as error:     # one bad design should never stop the whole run
-                raw = {"status": "failed", "error": f"{type(error).__name__}: {error}"}
+            return self.make_record(design, key, tag, raw, margins, start)
+        reuse = getattr(self.simulation, "reuse", None)
+        raw = reuse(design, list(self.records.values())) if reuse else None
+        if raw is not None:
+            return self.make_record(design, key, tag, raw, margins, start)
+        return None
+
+    def simulate(self, design, key, tag):
+        """Geometry check first (fast). Only designs that can be built are simulated."""
+        start = time.time()
+        record = self.try_without_simulating(design, key, tag)
+        if record is not None:
+            return record
+        try:
+            raw = self.simulation.run(design)
+        except StopRun:
+            self.n_new -= 1            # not simulated after all; nothing is recorded
+            raise
+        except Exception as error:     # one bad design should never stop the whole run
+            raw = {"status": "failed", "error": f"{type(error).__name__}: {error}"}
+        return self.make_record(design, key, tag, raw, self.margins(design), start)
+
+    def make_record(self, design, key, tag, raw, margins, start):
         status = raw.get("status", "ok")
         if status not in ("ok", "invalid_geometry"):
             self.log(f"  ! design {status}: {str(raw.get('error', ''))[:200]}")
@@ -225,6 +348,8 @@ class Evaluator:
             "seconds": round(time.time() - start, 3),
             "tag": tag,
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "run_id": self.run_id,
+            "context": dict(self.context),
         }
 
 

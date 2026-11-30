@@ -16,9 +16,12 @@ import importlib.util
 import os
 import time
 
+import console_log
 from algorithms import ALGORITHMS
 from results import save_results
-from scoring import DesignGrid, Evaluator
+from keep_awake import KeepAwake
+from publish import Publisher
+from scoring import DesignGrid, Evaluator, StopRun
 from simulations import make_simulation
 
 
@@ -96,6 +99,7 @@ def print_design(cfg, record):
 
 
 def main():
+    console_log.install()     # every console line gets: [date time | +elapsed | +since last line]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("method", choices=["check"] + list(ALGORITHMS))
     parser.add_argument("--config", default="config.py")
@@ -116,7 +120,11 @@ def main():
     ev = Evaluator(cfg, simulation, results_file)
 
     print(f"Simulation: {simulation_name}. Scoring the current design...")
-    reference = ev.set_reference(cfg.REFERENCE_DESIGN)
+    try:
+        reference = ev.set_reference(cfg.REFERENCE_DESIGN)
+    except StopRun as reason:
+        print(f"Stopped before starting: {reason}")
+        return
     print(f"  status: {reference['status']}  ({reference['seconds']} s)")
     if reference["status"] != "ok":
         print(f"  error: {reference['metrics'].get('error')}")
@@ -145,16 +153,29 @@ def main():
 
     start = time.time()
     convergence, label = [], ""
+    # shared team dashboard: publish after every generation (in the background) and at the end
+    publisher = Publisher(cfg, args.config, results_file)
+    if publisher.enabled:
+        print(f"Publishing the dashboard to {publisher.folder} after every generation.")
+        ev.after_generation = publisher.publish_in_background
+    awake = getattr(cfg, "KEEP_AWAKE", {"enabled": True, "display": True})
     try:
-        convergence, label = ALGORITHMS[args.method](ev, cfg, print)
+        if awake.get("enabled", True):
+            with KeepAwake(display=awake.get("display", True)):
+                convergence, label = ALGORITHMS[args.method](ev, cfg, print)
+        else:
+            convergence, label = ALGORITHMS[args.method](ev, cfg, print)
     except KeyboardInterrupt:
         print("\nStopped by the user. Saving what was found so far "
               "(run the same command again to continue).")
     except ImportError as error:
         print(f"\nA package is missing: {error}. Install it, e.g.: pipenv install pymoo")
         return
+    finally:
+        ev.close()                # stop the PARALLEL_JOBS worker processes, if any
     print(f"\nRun time: {(time.time() - start) / 60:.1f} minutes")
     save_results(ev, folder, convergence, label, f"{args.method} with the {simulation_name} simulation")
+    publisher.finish()
 
 
 if __name__ == "__main__":
