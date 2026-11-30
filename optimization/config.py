@@ -1,5 +1,5 @@
 """
-config.py - all the settings for the optimization here.
+config.py - all the settings for the optimization here
 
 Sections:
   1. which simulation to use (the fast beam model or the Abaqus pipeline)
