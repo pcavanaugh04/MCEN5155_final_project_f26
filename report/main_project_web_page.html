@@ -197,7 +197,7 @@
 <section id="design">
   <h2><span class="num">2</span> The Flexure and Its Design Space</h2>
   <figure class="wide">
-    <img src="images/flexure_anatomy_placeholder.svg" alt="[Annotated flexure: inner ring, outer ring, springs, beams, connectors]">
+    <img src="images/Annotated-Flexure.txt" alt="[Annotated flexure: inner ring, outer ring, springs, beams, connectors]">
     <figcaption><strong>Figure 3.</strong> [Flexure anatomy. The inner ring carries the mirror, the outer ring is bolted
     to the frame, and identical springs in a circular pattern connect them. Each spring is a stack of concentric arc
     beams joined at alternating ends by radial connectors.]</figcaption>
@@ -222,7 +222,7 @@
   </table>
 
   <figure class="float-right">
-    <img src="images/design_variables_placeholder.svg" alt="[One spring with the five design variables dimensioned]">
+    <img src="images/spring_design_variables.svg" alt="[One spring with the five design variables dimensioned]">
     <figcaption><strong>Figure 4.</strong> [One spring with the five design variables labeled.]</figcaption>
   </figure>
   <p>Five variables define the springs. Each one is restricted to a grid of values that can actually be machined:</p>
@@ -400,7 +400,7 @@
 <section id="pipeline">
   <h2><span class="num">4</span> The Automated Simulation Pipeline</h2>
   <figure class="wide">
-    <img src="images/pipeline_flowchart.svg" alt="Flowchart: optimizer proposes a design, the geometry check rejects unbuildable designs, the cache reuses earlier results, new designs go through VCAD geometry, meshing and Abaqus, and the scores return to the optimizer">
+    <img src="images/Pipeline-setup.png" alt="Flowchart: optimizer proposes a design, the geometry check rejects unbuildable designs, the cache reuses earlier results, new designs go through VCAD geometry, meshing and Abaqus, and the scores return to the optimizer">
     <figcaption><strong>Figure 5.</strong> One design evaluation. Designs that break a geometry rule are rejected in
     milliseconds; designs seen before are read from the cache; only new designs go through geometry, meshing and
     Abaqus. Scores return to the optimizer.</figcaption>
@@ -433,15 +433,10 @@
       <strong>rejected if more than 2 % of the elements were dropped</strong>, since a spring with a missing piece would
       give wrong scores.</li>
   </ul>
-  <figure class="wide">
-    <img src="images/mesh_convergence_placeholder.svg" alt="[Mesh convergence plot]">
-    <figcaption><strong>Figure 6.</strong> [Mesh convergence of axial stiffness and peak stress versus mesh size, for C3D4
-    and C3D10. This justifies the 0.1 mm C3D10 choice.]</figcaption>
-  </figure>
 
   <h3 id="fea">4.3 Abaqus finite element model</h3>
   <figure class="float-right">
-    <img src="images/abaqus_setup_placeholder.svg" alt="[Single-spring mesh with boundary conditions]">
+    <img src="images/MeshEx.png" alt="[Single-spring mesh with boundary conditions]">
     <figcaption><strong>Figure 7.</strong> [Model setup: hub coupled to a reference point, outer ring fixed.]</figcaption>
   </figure>
   <p>The pipeline writes the complete Abaqus input file itself:</p>
