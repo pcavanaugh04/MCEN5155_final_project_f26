@@ -221,7 +221,7 @@
     </tbody>
   </table>
 
-  <figure class="float-right">
+  <figure class=wide>
     <img src="images/spring_design_variables.svg" alt="[One spring with the five design variables dimensioned]">
     <figcaption><strong>Figure 4.</strong> [One spring with the five design variables labeled.]</figcaption>
   </figure>
@@ -620,7 +620,7 @@
 
   <h3>7.2 The Pareto front</h3>
   <figure class="wide">
-    <video controls muted loop playsinline preload="metadata" poster="images/video_poster.svg">
+    <video controls muted loop playsinline preload="metadata" poster="images/final_pareto.png">
       <!-- python animate_pareto.py --out ../report/videos/pareto.mp4   (needs ffmpeg; .gif also works as an <img>) -->
       <source src="videos/Dashboard-Pareto.mp4" type="video/mp4">
       Your browser cannot play this video. <a href="videos/Dashboard-Pareto.mp4">Download it.</a>
@@ -629,7 +629,7 @@
     <em>S</em>, colored by cut length. The red star is the original design.]</figcaption>
   </figure>
   <figure class="wide">
-    <img src="images/pareto_front_placeholder.svg" alt="[Final Pareto front]">
+    <img src="images/final_pareto.png" alt="[Final Pareto front]">
     <figcaption><strong>Figure 11.</strong> [Final front. Describe its shape: which trade-off is steep and which is cheap.]</figcaption>
   </figure>
   <figure class="wide">
@@ -638,30 +638,7 @@
     bounds, how beams/springs trade off.]</figcaption>
   </figure>
 
-  <h3>7.3 Comparing optimization methods</h3>
-  <div class="grid-2">
-    <figure>
-      <img src="images/convergence_placeholder.svg" alt="[Hypervolume vs generation]">
-      <figcaption><strong>(a)</strong> [NSGA-II hypervolume vs. generation]</figcaption>
-    </figure>
-    <figure>
-      <img src="images/methods_comparison_placeholder.svg" alt="[Comparison of methods]">
-      <figcaption><strong>(b)</strong> [Best <em>J</em> vs. designs evaluated, all methods]</figcaption>
-    </figure>
-  </div>
-  <p class="caption-standalone"><strong>Figure 13.</strong> [Convergence and method comparison.]</p>
-  <table>
-    <caption><strong>Table 6.</strong> Method comparison [same simulation and mesh settings for all]</caption>
-    <thead><tr><th>Method</th><th>New simulations</th><th>Feasible designs</th><th>Pareto designs</th><th>Hypervolume</th><th>Best <em>J</em></th><th>Wall time</th></tr></thead>
-    <tbody>
-      <tr><td>Random search</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td>GA (weighted <em>J</em>)</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td>SLSQP</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr class="best"><td>NSGA-II + warm start</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-    </tbody>
-  </table>
-
-  <h3>7.4 Selected design vs. original</h3>
+  <h3>7.3 Selected design vs. original</h3>
   <table>
     <caption><strong>Table 7.</strong> [Design chosen from the front by lowest <em>J</em>, or explain your choice]</caption>
     <thead><tr><th></th><th>Original</th><th>Selected</th><th>Change</th></tr></thead>
