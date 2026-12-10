@@ -25,7 +25,7 @@
 <body>
 
 <header class="topbar">
-  <a class="brand" href="#top">[Team Name]</a>
+  <a class="brand" href="#top">Team 1</a>
   <nav aria-label="Sections">
     <a href="#why">Why</a>
     <a href="#design">What</a>
@@ -84,14 +84,14 @@
 <!-- ================================ TITLE ================================ -->
 <section class="hero">
   <p class="eyebrow">MCEN 4155/5155: Automated Mechanical Design Synthesis · Fall 2026</p>
-  <h1>[Automated Design of the Mirror Flexure for a Cat's-Eye LADAR Transponder]</h1>
+  <h1>Automated Design of the Mirror Flexure for a Cat's-Eye LADAR Transponder</h1>
   <p class="subtitle">Parametric geometry, automated finite element analysis, and multi-objective genetic optimization</p>
   <p class="authors">Anh Nguyen · Luka Riley · Patrick Cavanaugh · Erickson Kwak</p>
 
   <figure class="hero-figure">
     <!-- render_design.py of the chosen design, or a photo of the part -->
     <img src="images/best-design.svg" alt="[Render of the selected flexure design]">
-    <figcaption>[The selected design: 1 springs of 1 folded beams cut from a 1 mm Ti-6Al-4V plate.]</figcaption>
+    <figcaption>[The selected design: 9 springs of 1 folded beams cut from a 1 mm Ti-6Al-4V plate.]</figcaption>
   </figure>
 
   <div class="quicklinks">
@@ -415,12 +415,8 @@
   <code>geometry_generator.py</code>. Concentric annuli are intersected with a wedge to form the arc beams; rectangular
   connectors are placed at alternating ends; the spring is patterned around the axis. Every concave corner where a
   connector meets a beam or ring gets a 0.15 mm fillet, matched to wire-EDM corner precision, which also removes
-  the sharp corners where an FE model would show artificial stress spikes. [Add a sentence on why an implicit
-  representation suits automation: no CAD rebuild failures, any parameter set yields a valid solid.]</p>
-  <!-- Early versions exported STEP and built the model in Abaqus/CAE ("Abaqus Automated Sim/evaluate_flexure.py").
-       Mention it if you want to describe how the pipeline evolved. -->
-  <p>[Optional: how the pipeline evolved, e.g. the first version exported a STEP file and scripted Abaqus/CAE, which
-  was replaced by meshing directly from VCAD.]</p>
+  the sharp corners where an FE model would show artificial stress spikes.</p>
+ 
 
   <h3 id="meshing">4.2 Meshing</h3>
   <p>VCAD's mesher produces linear tetrahedra (C3D4), which are known to be far too stiff in bending. The pipeline
@@ -437,7 +433,7 @@
   <h3 id="fea">4.3 Abaqus finite element model</h3>
   <figure class="float-right">
     <img src="images/MeshEx.png" alt="[Single-spring mesh with boundary conditions]">
-    <figcaption><strong>Figure 7.</strong> [Model setup: hub coupled to a reference point, outer ring fixed.]</figcaption>
+    <figcaption><strong>Figure 7.</strong> [Model setup: completed mesh on a single spring render.]</figcaption>
   </figure>
   <p>The pipeline writes the complete Abaqus input file itself:</p>
   <ul>
@@ -460,8 +456,8 @@
   </div>
   <figure class="wide">
     <img src="images/Von-Mises-FEA.png" alt="[von Mises stress contour, axial load case]">
-    <figcaption><strong>Figure 8.</strong> [von Mises stress at full stroke for the original design. Point out where
-    the peak occurs.]</figcaption>
+    <figcaption><strong>Figure 8.</strong> [von Mises stress at full stroke for the original design. Peak stress occurs in the 
+      outer corner at the 90deg bends]</figcaption>
   </figure>
 
   <h3 id="single-spring">4.4 The single-spring model</h3>
@@ -590,8 +586,14 @@
   the 0.2 mm minimum gap between beams and 5° minimum between springs (geometry rules), the 0.15 mm corner fillets
   (EDM corner precision), and cut length as an explicit objective, since EDM cost scales with path length.</p>
 
-  <p>[If a part was made or quoted: vendor/process, how the STEP/DXF was exported from VCAD, cost or lead time,
-  measured stiffness vs predicted. If not: say so, and what would be needed.]</p>
+  <p>One of our team members, Patrick Cavanaugh, has access to high quality 3D-printers and was able to print some iterations with PLA, including the "best-design."
+     Some simple testing revealed that the single spring design was the stiffest and was able to withstand more loading than the other printed designs. </p>
+    </div>
+    <figure class="wide">
+      <img src="images/processed-F9C1D027-6A7C-4D51-AD5C-99B41E5B7A8C.jpeg" alt="[3D-printed flexures]">
+      <figcaption><strong>Figure 10.</strong> [3D-printed flexures from PLA.]</figcaption>
+    </figure>
+  
 </section>
 
 <!-- ================================ 7. RESULTS ================================ -->
@@ -643,11 +645,11 @@
     <caption><strong>Table 7.</strong> [Design chosen from the front by lowest <em>J</em>, or explain your choice]</caption>
     <thead><tr><th></th><th>Original</th><th>Selected</th><th>Change</th></tr></thead>
     <tbody>
-      <tr><td>Springs / beams</td><td>12 / 3</td><td>[ ]</td><td></td></tr>
+      <tr><td>Springs / beams</td><td>12 / 3</td><td>9 / 1</td><td></td></tr>
       <tr><td>Beam thickness / arc / connector</td><td>0.5 mm / 25° / 0.5 mm</td><td>[ ]</td><td></td></tr>
-      <tr><td>Peak stress σ<sub>max</sub> [MPa]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td>Stiffness ratio <em>S</em></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td>Cut length [mm]</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+      <tr><td>Peak stress σ<sub>max</sub> [MPa]</td><td>112.6</td><td>104</td><td>-8.6</td></tr>
+      <tr><td>Stiffness ratio <em>S</em></td><td>1.6</td><td>12.9</td><td>+11.3</td></tr>
+      <tr><td>Cut length [mm]</td><td>717.3</td><td>295.1</td><td>-522.2</td></tr>
     </tbody>
   </table>
 </section>
