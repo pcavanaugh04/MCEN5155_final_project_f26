@@ -393,7 +393,12 @@
   </div>
   <p>The sign is negative for <em>S</em>, which is maximized. The weighted score <em>J</em> (weights 0.5 stress,
   0.3 <em>S</em>, 0.2 cut length) is used only by the single-objective methods and to pick one design from the
-  Pareto front at the end. NSGA-II itself uses no weights. [Explain why you chose these weights.]</p>
+  Pareto front at the end. NSGA-II itself uses no weights. Peak stress gets the largest weight (0.5) because fatigue at 1 kHz or more (about 3.6 million cycles per hour)
+  ends the part's life. The stiffness ratio is next (0.3) because sideways motion moves the focal spot and directly
+  degrades the optical return. Cut length gets the smallest weight (0.2) because it affects cost, not function.
+  Since each objective is normalized by the original design, the weights express the relative value of a 1 %
+  improvement in each. <em>S</em> has no upper bound, so for designs that raise <em>S</em> a lot, the
+  <em>S</em> term dominates <em>J</em> (Section 8).</p>
 </section>
 
 <!-- ================================ 4. PIPELINE ================================ -->
@@ -433,7 +438,8 @@
   <h3 id="fea">4.3 Abaqus finite element model</h3>
   <figure class="float-right">
     <img src="images/MeshEx.png" alt="[Single-spring mesh with boundary conditions]">
-    <figcaption><strong>Figure 7.</strong> [Model setup: completed mesh on a single spring render.]</figcaption>
+    <figcaption><strong>Figure 7.</strong> Single-spring Abaqus model: quadratic tetrahedral (C3D10) mesh of one spring. 
+      Inner-ring nodes are coupled to the hub reference point, where displacements are applied; outer-ring nodes are fixed.</figcaption>
   </figure>
   <p>The pipeline writes the complete Abaqus input file itself:</p>
   <ul>
@@ -456,8 +462,8 @@
   </div>
   <figure class="wide">
     <img src="images/Von-Mises-FEA.png" alt="[von Mises stress contour, axial load case]">
-    <figcaption><strong>Figure 8.</strong> [von Mises stress at full stroke for the original design. Peak stress occurs in the 
-      outer corner at the 90deg bends]</figcaption>
+    <figcaption><strong>Figure 8.</strong> von Mises stress at full 80 µm stroke for the original design. 
+      The peak occurs at the outer corners of the 90° bends where connectors meet beams.</figcaption>
   </figure>
 
   <h3 id="single-spring">4.4 The single-spring model</h3>
@@ -637,8 +643,35 @@
 <!-- ================================ 8. DISCUSSION ================================ -->
 <section id="discussion">
   <h2><span class="num">8</span> Discussion</h2>
-  <p>[Interpret the results: why do the best designs look the way they do? Which constraint was active? How much did
-  the warm start and the single-spring reuse matter in practice?]</p>
+    <p><strong>Why the best designs look the way they do.</strong> Two beam relations explain most of the front. When a
+    beam of length <em>L</em> is bent out of plane by the stroke δ, its peak stress scales as σ ∝ <em>E h</em> δ / <em>L</em>²,
+    where <em>h</em> = 1 mm is the plate thickness. Stress does not depend on the in-plane width <em>t</em>. Axial
+    stiffness scales as <em>E t h</em>³/<em>L</em>³ and in-plane stiffness as <em>E h t</em>³/<em>L</em>³, so a beam's
+    lateral-to-axial ratio grows as (<em>t</em>/<em>h</em>)². Low stress therefore needs a long total beam length, which the
+    optimizer gets by folding thin beams. Thin folded beams are soft in-plane, though, so <em>S</em> stays near 1–2.
+    High-<em>S</em> designs do the opposite: one wider beam per spring, as long as the spring count allows. The
+    selected design shows this scaling. Compared with the 12-spring, single-beam, 0.7 mm, 25° Pareto design
+    (172 MPa), lengthening the arc to 32° should reduce stress by (25/32)² ≈ 0.61, to about 105 MPa. Abaqus predicted 104 MPa.</p>
+    
+    <p><strong>Active constraints.</strong> Of the 333 designs simulated successfully, 173 failed at least one
+    constraint: 91 for frequency (below 500 Hz), 70 for actuator force (above 12 N) and 50 because the lateral mode was
+    lower than the axial one. Fatigue never failed by itself. The 49–150 N/mm axial-stiffness window caps how stiff, and so
+    how highly stressed, a feasible design can be. The lowest fatigue factor among feasible designs was 3.3, against
+    1.5 required. The frequency floor is what limits the low-stress end of the front: 21 of 45 Pareto designs have
+    <em>f</em><sub>1</sub> &lt; 560 Hz. Lower stress needs softer springs, so the optimizer reduces
+    <em>k</em><sub>ax</sub> until the 500 Hz limit stops it.</p>
+    
+    <p><strong>What the speed-ups bought.</strong> 241 of the 577 proposed designs (42 %) broke a geometry rule and were
+    rejected in milliseconds. Another 109 of the 333 scored designs (33 %) were obtained by rescaling an earlier
+    single-spring result instead of running Abaqus. Only 224 Abaqus jobs were needed, and reuse saved about 3.5 h of
+    solver time at the median of about 116 s per job.</p>
+    
+    <p><strong>Choosing from the front.</strong> Because <em>S</em> is normalized by the original design's low value (1.6)
+    and has no upper bound, it dominates <em>J</em>. For the selected design the <em>S</em> term contributes −2.42 to
+    <em>J</em>, while stress and cut length contribute +0.46 and +0.08. Lowest <em>J</em> therefore effectively means
+    highest feasible <em>S</em>. That suits this application, because lateral error directly hurts the optical signal and
+    stress is far below the fatigue limit. A designer who values fatigue margin more would choose from the low-stress end,
+    e.g. a 9-spring, 9-beam design at about 88 MPa, <em>S</em> ≈ 1.7, with 670 mm of cut.</p>
   <p><strong>Frequency vs. actuator force.</strong> With a 5 g mirror, the original design's first frequency is only
   about 630 Hz. Reaching 1.5 kHz would need <em>k</em><sub>ax</sub> ≈ 444 N/mm, i.e. about 35 N to push the mirror
   80 µm, roughly three times the actuator's 12 N. Higher frequency targets need a stronger actuator or a lighter mirror;
