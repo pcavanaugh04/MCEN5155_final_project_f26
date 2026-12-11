@@ -599,27 +599,8 @@
 <section id="results">
   <h2><span class="num">7</span> Results</h2>
 
-  <h3>7.1 Verification</h3>
-  <table>
-    <caption><strong>Table 4.</strong> Beam model vs. hand calculation (<code>python beam_model.py</code>)</caption>
-    <thead><tr><th>Check</th><th>Hand calculation</th><th>Beam model</th><th>Error</th></tr></thead>
-    <tbody>
-      <tr><td>Cantilever tip stiffness 3<em>EI</em>/<em>L</em>³</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td>Fixed-guided stiffness 12<em>EI</em>/<em>L</em>³</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td>First bending frequency</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-    </tbody>
-  </table>
-  <table>
-    <caption><strong>Table 5.</strong> Single-spring formula (Eq. 9) vs. whole ring (<code>python check_one_spring.py</code>)</caption>
-    <thead><tr><th>Quantity</th><th>Whole ring</th><th>One spring × formula</th><th>Difference</th></tr></thead>
-    <tbody>
-      <tr><td><em>k</em><sub>ax</sub></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td><em>k</em><sub>lat</sub></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-      <tr><td><em>k</em><sub>tilt</sub></td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
-    </tbody>
-  </table>
 
-  <h3>7.2 The Pareto front</h3>
+  <h3>7.1 The Pareto front</h3>
   <figure class="wide">
     <video controls muted loop playsinline preload="metadata" poster="images/final_pareto.png">
       <!-- python animate_pareto.py --out ../report/videos/pareto.mp4   (needs ffmpeg; .gif also works as an <img>) -->
@@ -639,7 +620,7 @@
     bounds, how beams/springs trade off.]</figcaption>
   </figure>
 
-  <h3>7.3 Selected design vs. original</h3>
+  <h3>7.2 Selected design vs. original</h3>
   <table>
     <caption><strong>Table 7.</strong> [Design chosen from the front by lowest <em>J</em>, or explain your choice]</caption>
     <thead><tr><th></th><th>Original</th><th>Selected</th><th>Change</th></tr></thead>
