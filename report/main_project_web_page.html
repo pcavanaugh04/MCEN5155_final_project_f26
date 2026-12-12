@@ -19,13 +19,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>[Ring Flexure Optimization] | AMDS Final Project</title>
+  <title>Ring Flexure Optimization | AMDS Final Project</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 
 <header class="topbar">
-  <a class="brand" href="#top">Team 1</a>
+  <a class="brand" href="#top">Ring Flexure Optimization | AMDS Final Project</a>
   <nav aria-label="Sections">
     <a href="#why">Why</a>
     <a href="#design">What</a>
@@ -64,7 +64,7 @@
         <li><a href="#evaluator">Evaluation &amp; caching</a></li>
         <li><a href="#nsga2">NSGA-II</a></li>
         <li><a href="#warm-start">Warm start</a></li>
-        <li><a href="#other-methods">GA, random, SLSQP</a></li>
+        <li><a href="#other-methods">Methods Considered</a></li>
         <li><a href="#infrastructure">Running it for hours</a></li>
       </ol>
     </li>
@@ -198,9 +198,9 @@
   <h2><span class="num">2</span> The Flexure and Its Design Space</h2>
   <figure class="wide">
     <img src="images/Annotated-Flexure.txt" alt="[Annotated flexure: inner ring, outer ring, springs, beams, connectors]">
-    <figcaption><strong>Figure 3.</strong> [Flexure anatomy. The inner ring carries the mirror, the outer ring is bolted
+    <figcaption><strong>Figure 3.</strong> Flexure anatomy. The inner ring carries the mirror, the outer ring is bolted
     to the frame, and identical springs in a circular pattern connect them. Each spring is a stack of concentric arc
-    beams joined at alternating ends by radial connectors.]</figcaption>
+    beams joined at alternating ends by radial connectors.</figcaption>
   </figure>
 
   <p>The flexure is cut from a 1 mm Ti-6Al-4V plate. The rings are fixed by the surrounding hardware; only the springs
@@ -223,7 +223,8 @@
 
   <figure class=wide>
     <img src="images/spring_design_variables.svg" alt="[One spring with the five design variables dimensioned]">
-    <figcaption><strong>Figure 4.</strong> [One spring with the five design variables labeled.]</figcaption>
+    <figcaption><strong>Figure 4.</strong> One spring with the five design variables labeled: number of springs ns, beams per spring nb, 
+      beam thickness t, beam arc length θ, and connector thickness tc.</figcaption>
   </figure>
   <p>Five variables define the springs. Each one is restricted to a grid of values that can actually be machined:</p>
   <table class="params">
@@ -392,8 +393,7 @@
     <span class="eq-num">(7)</span>
   </div>
   <p>The sign is negative for <em>S</em>, which is maximized. The weighted score <em>J</em> (weights 0.5 stress,
-  0.3 <em>S</em>, 0.2 cut length) is used only by the single-objective methods and to pick one design from the
-  Pareto front at the end. NSGA-II itself uses no weights. Peak stress gets the largest weight (0.5) because fatigue at 1 kHz or more (about 3.6 million cycles per hour)
+  0.3 <em>S</em>, 0.2 cut length) is used only to rank designs on the Pareto front. NSGA-II itself uses no weights. Peak stress gets the largest weight (0.5) because fatigue at 1 kHz or more (about 3.6 million cycles per hour)
   ends the part's life. The stiffness ratio is next (0.3) because sideways motion moves the focal spot and directly
   degrades the optical return. Cut length gets the smallest weight (0.2) because it affects cost, not function.
   Since each objective is normalized by the original design, the weights express the relative value of a 1 %
@@ -438,7 +438,7 @@
   <h3 id="fea">4.3 Abaqus finite element model</h3>
   <figure class="float-right">
     <img src="images/MeshEx.png" alt="[Single-spring mesh with boundary conditions]">
-    <figcaption><strong>Figure 7.</strong> Single-spring Abaqus model: quadratic tetrahedral (C3D10) mesh of one spring. 
+    <figcaption><strong>Figure 6.</strong> Single-spring Abaqus model: quadratic tetrahedral (C3D10) mesh of one spring. 
       Inner-ring nodes are coupled to the hub reference point, where displacements are applied; outer-ring nodes are fixed.</figcaption>
   </figure>
   <p>The pipeline writes the complete Abaqus input file itself:</p>
@@ -462,7 +462,7 @@
   </div>
   <figure class="wide">
     <img src="images/Von-Mises-FEA.png" alt="[von Mises stress contour, axial load case]">
-    <figcaption><strong>Figure 8.</strong> von Mises stress at full 80 µm stroke for the original design. 
+    <figcaption><strong>Figure 7.</strong> von Mises stress at full 80 µm stroke for the original design. 
       The peak occurs at the outer corners of the 90° bends where connectors meet beams.</figcaption>
   </figure>
 
@@ -485,7 +485,7 @@
   <p>The lateral formula averages the radial and tangential stiffness of a spring, since springs at different angles
   present different directions to a sideways load. The peak axial stress is the same in every spring, so the
   single-spring value is exact. We verified Eq. (9) against a model of the whole ring
-  (<code>check_one_spring.py</code>, Table 5).</p>
+  (<code>check_one_spring.py</code>).</p>
   <p>This shortcut also saves simulations: designs that differ only in <em>n<sub>s</sub></em> share one spring, so the
   result is reused and the stiffness scaled. This was exact against 65 Abaqus results and saved about 30 % of the
   simulations in the first long run. We later had access to a full Abaqus license and kept the single-spring model
@@ -497,9 +497,6 @@
   6 DOF per node; the outer ring is fixed and the inner ring plus mirror is one rigid body. The model returns the
   6 × 6 stiffness at the hub, peak stress at full stroke, and the true natural frequencies and mode shapes from a
   generalized eigenvalue problem <strong>K</strong>φ = ω²<strong>M</strong>φ.</p>
-  <p>The beam model was checked against hand calculations (Table 4) and is used to test optimizer settings quickly and
-  to seed the Abaqus search (Section 5.3). It is softer than converged Abaqus, so its stiffness is scaled by
-  1.55 (axial) and 1.47 (lateral) to match. It also ignores connector thickness.</p>
 </section>
 
 <!-- ================================ 5. OPTIMIZATION ================================ -->
@@ -537,9 +534,7 @@
   <ul>
     <li>variables are integer positions on the design grid; simulated binary crossover and polynomial mutation
       (η = 3) act on them as real numbers, and a rounding repair puts children back on the grid;</li>
-    <li>population 24, 20 generations (≈ 480 designs, ≈ 8 h at 1 min each before parallelism), duplicates eliminated;</li>
-    <li>progress is measured by the <strong>hypervolume</strong> [10] of the feasible front, with a reference point at
-      twice the original design's stress and cut length and zero <em>S</em>.</li>
+    <li>Early runs used a population of 24 for 20 generations while we tuned the pipeline. The final run used a population of 50 for 100 generations: 5,000 designs proposed, about 2,360 of them new, in 10.9 h with 4 parallel Abaqus jobs.</li>
   </ul>
 
   <h3 id="warm-start">5.3 Warm start from the beam model</h3>
@@ -547,23 +542,31 @@
   almost entirely infeasible and wastes hours of Abaqus time. Instead, the first generation is filled with the best
   designs already known: first designs already simulated in Abaqus (by Pareto rank, then closest to feasible), then
   designs found by a ~20 s NSGA-II run on the scaled beam model. In a test with three random seeds, the warm start found
-  about 6× more feasible designs by generation 5 (67 vs 11) and a slightly better final front. [Replace or confirm with
-  your own numbers.]</p>
+  about 6× more feasible designs by generation 5 (67 vs 11) and a slightly better final front. Our Abaqus runs show the same effect: the first run, 
+  started from random designs (with the wider proposal ranges), proposed 72 designs, simulated 18 and found only 1 feasible design. 
+  The next run, with the warm start, proposed 30, simulated 24 and found 20 feasible designs. The variable ranges were also narrowed between these two runs, 
+  so the comparison is not fully controlled.</p>
   <p>We also tried searching in "relative" variables (each variable as a fraction of the range the previous ones
   allow), which removes all geometry rejections. It did not help: rejections cost no simulation time, and the
   re-parameterization made crossover less effective.</p>
 
-  <h3 id="other-methods">5.4 Comparison methods</h3>
+  <h3 id="other-methods">5.4 Methods considered for comparison</h3>
+  <p>Our proposal planned to compare NSGA-II against three other approaches, so we could judge whether a multi-objective
+  genetic algorithm was worth its cost:</p>
   <ul>
-    <li><strong>Random search</strong>: 200 random grid designs. A baseline every other method must beat.</li>
-    <li><strong>Single-objective GA</strong>: the same genetic operators minimizing the weighted score <em>J</em>
-      (Eq. 7).</li>
-    <li><strong>SLSQP</strong> [8, 9]: a gradient-based sequential quadratic programming method. The integer variables
-      (<em>n<sub>s</sub></em>, <em>n<sub>b</sub></em>) are held fixed; the three continuous ones move smoothly, with
-      gradients from one-grid-step finite differences (stepping the other way when a step would leave the buildable
-      region). The final point is rounded onto the grid by checking all neighboring grid designs. An ε-constraint mode
-      maximizes <em>S</em> subject to σ<sub>max</sub> ≤ ε for ε = 40 … 100 MPa to trace a front.</li>
+    <li><strong>Random search</strong>: sampling buildable grid designs at random, as a baseline every other method
+      must beat.</li>
+    <li><strong>Single-objective GA</strong>: the same genetic operators, minimizing the weighted score <em>J</em>
+      (Eq. 7) instead of finding a front.</li>
+    <li><strong>SLSQP</strong> [8, 9]: a gradient-based method. It cannot move integer variables, so the number of
+      springs and beams would be held fixed, gradients estimated by finite differences, and the result rounded back
+      onto the design grid. An ε-constraint sweep (maximize <em>S</em> subject to σ<sub>max</sub> ≤ ε) would trace a
+      front for comparison.</li>
   </ul>
+  <p>All three are implemented in <code>algorithms.py</code> and use the same <code>Evaluator</code>, cache and geometry
+  check as NSGA-II. With each Abaqus evaluation taking about two minutes, however, we spent our simulation time on the
+  main NSGA-II search, and none of the comparison methods were run with the Abaqus pipeline. A fair comparison is
+  left for future work (Section 9).</p>
 
   <h3 id="infrastructure">5.5 Running it for hours</h3>
   <p>Where the time goes for one design (~100k nodes): Abaqus ≈ 75 % (mostly start-up; the equation solver is
@@ -580,8 +583,8 @@
   </ul>
   <figure class="wide">
     <img src="images/Pareto-dashboard.png" alt="[Screenshot of the live optimization dashboard]">
-    <figcaption><strong>Figure 9.</strong> [Live dashboard during a run: Pareto front, selected design details and
-    geometry render.]</figcaption>
+    <figcaption><strong>Figure 8.</strong> Live dashboard during a run: the Pareto front for any two chosen axes, 
+      the selected design's parameters and constraint pass/fail, and VCAD renders of its geometry.</figcaption>
   </figure>
 </section>
 
@@ -596,7 +599,7 @@
      Some simple testing revealed that the single spring design was the stiffest and was able to withstand more loading than the other printed designs. </p>
     <figure class="wide">
       <img src="images/processed-F9C1D027-6A7C-4D51-AD5C-99B41E5B7A8C.jpeg" alt="[3D-printed flexures]">
-      <figcaption><strong>Figure 10.</strong> [3D-printed flexures from PLA.]</figcaption>
+      <figcaption><strong>Figure 9.</strong> [3D-printed flexures from PLA.]</figcaption>
     </figure>
   
 </section>
@@ -613,29 +616,32 @@
       <source src="videos/Dashboard-Pareto.mp4" type="video/mp4">
       Your browser cannot play this video. <a href="videos/Dashboard-Pareto.mp4">Download it.</a>
     </video>
-    <figcaption><strong>Video 1.</strong> [Evolution of the NSGA-II front, one frame per generation: peak stress vs.
-    <em>S</em>, colored by cut length. The red star is the current design.]</figcaption>
+    <figcaption><strong>Video 1.</strong> Evolution of the NSGA-II front, one frame per generation: peak stress vs.
+    <em>S</em>, colored by generation. The red star is the current design.</figcaption>
   </figure>
   <figure class="wide">
     <img src="images/final_pareto.png" alt="[Final Pareto front]">
-    <figcaption><strong>Figure 11.</strong> [Final front. Describe its shape: which trade-off is steep and which is cheap.]</figcaption>
+    <figcaption><strong>Figure 10.</strong> Final front, peak stress vs. S. From 56 to 92 MPa it is formed by many-beam serpentine designs (9 beams, 0.3 mm thick, 10–14° arcs), 
+      where S creeps up only from 1.1 to 1.7. At about 92 MPa the front jumps to the nine-spring single-beam family, where S climbs steeply: with the arc fixed at its 35° maximum, 
+      thickening the beam from 0.5 to 1.5 mm raises S from 9.6 to 24.9 while stress rises only from 103 to 133 MPa. Above about 133 MPa, S no longer improves. 
+      The serpentine designs also carry the longest cut paths (600–1,650 mm), the single-beam designs the shortest (180–330 mm).</figcaption>
   </figure>
   <figure class="wide">
     <img src="images/Pareto-designs.png" alt="[Renders of the Pareto-optimal designs]">
-    <figcaption><strong>Figure 12.</strong> [The Pareto designs. Point out patterns: e.g. which variables sit at their
-    bounds, how beams/springs trade off.]</figcaption>
+    <figcaption><strong>Figure 11.</strong> Two design families make up the front. 154 of the 182 Pareto designs have nine springs of a single beam, connected by thin 0.3–0.5 mm connectors. 
+      They give high S and short cut paths. The other 28 are many-beam serpentine designs, 27 of them at the 0.3 mm minimum thickness. They own the low-stress end of the front.</figcaption>
   </figure>
 
   <h3>7.2 Selected design vs. original</h3>
   <table>
-    <caption><strong>Table 4.</strong> [Design chosen from the front by lowest <em>J</em>, or explain your choice]</caption>
+    <caption><strong>Table 4.</strong> Selected design from the Pareto front</caption>
     <thead><tr><th></th><th>Original</th><th>Selected</th><th>Change</th></tr></thead>
     <tbody>
-      <tr><td>Springs / beams</td><td>12 / 3</td><td>9 / 1</td><td></td></tr>
-      <tr><td>Beam thickness / arc / connector</td><td>0.5 mm / 25° / 0.5 mm</td><td>[ ]</td><td></td></tr>
+      <tr><td>Springs / beams</td><td>12 / 3</td><td>9 / 1</td><td>-3 / -2</td></tr>
+      <tr><td>Beam thickness / arc / connector</td><td>0.5 mm / 25° / 0.5 mm</td><td>0.7 mm / 32° / 0.4 mm</td><td>0.2 mm / 7° / -0.1 mm</td></tr>
       <tr><td>Peak stress σ<sub>max</sub> [MPa]</td><td>112.6</td><td>104</td><td>-8.6</td></tr>
       <tr><td>Stiffness ratio <em>S</em></td><td>1.6</td><td>12.9</td><td>+11.3</td></tr>
-      <tr><td>Cut length [mm]</td><td>717.3</td><td>295.1</td><td>-522.2</td></tr>
+      <tr><td>Cut length [mm]</td><td>717.3</td><td>295.1</td><td>-422.2</td></tr>
     </tbody>
   </table>
 </section>
@@ -643,35 +649,43 @@
 <!-- ================================ 8. DISCUSSION ================================ -->
 <section id="discussion">
   <h2><span class="num">8</span> Discussion</h2>
-    <p><strong>Why the best designs look the way they do.</strong> Two beam relations explain most of the front. When a
-    beam of length <em>L</em> is bent out of plane by the stroke δ, its peak stress scales as σ ∝ <em>E h</em> δ / <em>L</em>²,
-    where <em>h</em> = 1 mm is the plate thickness. Stress does not depend on the in-plane width <em>t</em>. Axial
-    stiffness scales as <em>E t h</em>³/<em>L</em>³ and in-plane stiffness as <em>E h t</em>³/<em>L</em>³, so a beam's
-    lateral-to-axial ratio grows as (<em>t</em>/<em>h</em>)². Low stress therefore needs a long total beam length, which the
-    optimizer gets by folding thin beams. Thin folded beams are soft in-plane, though, so <em>S</em> stays near 1–2.
-    High-<em>S</em> designs do the opposite: one wider beam per spring, as long as the spring count allows. The
-    selected design shows this scaling. Compared with the 12-spring, single-beam, 0.7 mm, 25° Pareto design
-    (172 MPa), lengthening the arc to 32° should reduce stress by (25/32)² ≈ 0.61, to about 105 MPa. Abaqus predicted 104 MPa.</p>
+  <p><strong>Why the best designs look the way they do.</strong> For a beam of length <em>L</em> bent out of plane by the
+    stroke δ, peak stress scales as σ ∝ <em>E h</em> δ / <em>L</em>², where <em>h</em> = 1 mm is the plate thickness. It does
+    not depend on the in-plane width <em>t</em>. A beam's lateral-to-axial stiffness ratio scales as (<em>t</em>/<em>h</em>)².
+    Low stress therefore needs long total beam length (many thin folds), and high <em>S</em> needs wide, unfolded beams.
+    The front shows exactly this split. Along the high-<em>S</em> branch the optimizer holds the arc at its 35° maximum
+    and only thickens the beam, from 0.5 to 1.5 mm, raising <em>S</em> from 9.6 to 24.9. The selected design also agrees
+    with the scaling: compared with a 12-spring, single-beam, 0.7 mm, 25° design (172 MPa), the 32° arc should reduce
+    stress by (25/32)² ≈ 0.61, to about 105 MPa. Abaqus gave 104 MPa.</p>
     
-    <p><strong>Active constraints.</strong> Of the 333 designs simulated successfully, 173 failed at least one
-    constraint: 91 for frequency (below 500 Hz), 70 for actuator force (above 12 N) and 50 because the lateral mode was
-    lower than the axial one. Fatigue never failed by itself. The 49–150 N/mm axial-stiffness window caps how stiff, and so
-    how highly stressed, a feasible design can be. The lowest fatigue factor among feasible designs was 3.3, against
-    1.5 required. The frequency floor is what limits the low-stress end of the front: 21 of 45 Pareto designs have
-    <em>f</em><sub>1</sub> &lt; 560 Hz. Lower stress needs softer springs, so the optimizer reduces
-    <em>k</em><sub>ax</sub> until the 500 Hz limit stops it.</p>
+    <p><strong>Several variables end at their bounds.</strong> The highest-<em>S</em> design sits at the minimum spring
+    count (9), the maximum beam thickness (1.5 mm) and the maximum arc for 9 springs (35°). Wider bounds would raise
+    <em>S</em> further. A 6-spring single-beam design from our first wide-range run reached <em>S</em> = 39.6, but needed
+    15 N of actuator force.</p>
     
-    <p><strong>What the speed-ups bought.</strong> 241 of the 577 proposed designs (42 %) broke a geometry rule and were
-    rejected in milliseconds. Another 109 of the 333 scored designs (33 %) were obtained by rescaling an earlier
-    single-spring result instead of running Abaqus. Only 224 Abaqus jobs were needed, and reuse saved about 3.5 h of
-    solver time at the median of about 116 s per job.</p>
+    <p><strong>Connector thickness sets the axial stiffness.</strong> For a single-beam spring, the radial connectors carry
+    much of the bending. With the selected geometry, connectors of 0.3, 0.4, 0.7 and 1.3 mm give <em>k</em><sub>ax</sub> =
+    30, 57, 177 and 474 N/mm. Only 0.4 mm lands inside the feasible 49–150 N/mm window. This is why every single-beam
+    Pareto design uses 0.3–0.5 mm connectors, and why the connector's machining tolerance matters.</p>
     
-    <p><strong>Choosing from the front.</strong> Because <em>S</em> is normalized by the original design's low value (1.6)
-    and has no upper bound, it dominates <em>J</em>. For the selected design the <em>S</em> term contributes −2.42 to
-    <em>J</em>, while stress and cut length contribute +0.46 and +0.08. Lowest <em>J</em> therefore effectively means
-    highest feasible <em>S</em>. That suits this application, because lateral error directly hurts the optical signal and
-    stress is far below the fatigue limit. A designer who values fatigue margin more would choose from the low-stress end,
-    e.g. a 9-spring, 9-beam design at about 88 MPa, <em>S</em> ≈ 1.7, with 670 mm of cut.</p>
+    <p><strong>Active constraints.</strong> Of the 1,640 simulated designs, 1,109 failed at least one constraint. Actuator
+    force was the most common failure (720 designs), then frequency (347) and mode order (224). Fatigue failed in 105
+    designs, but never by itself: the stiffness window caps how highly stressed a feasible design can be, and the lowest
+    fatigue factor of any feasible design was 2.3, against 1.5 required. On the front, 57 of 182 designs are within 12 % of
+    the 500 Hz limit. Lower stress needs softer springs, so the optimizer reduces <em>k</em><sub>ax</sub> until the
+    frequency limit stops it.</p>
+    
+    <p><strong>What the speed-ups bought.</strong> 1,363 of the 3,021 proposed designs (45 %) broke a geometry rule and
+    were rejected in milliseconds. 458 of the 1,640 scored designs (28 %) reused an earlier single-spring result, which
+    saved about 14.6 h of Abaqus time at the median of 115 s per job. In the final run, the highest-<em>S</em> design
+    was found by generation 20. The remaining 80 generations raised the number of feasible designs from 137 to 357,
+    filling in the front without extending it. A hypervolume-based stopping rule, as planned in our proposal, would have
+    saved several hours.</p>
+
+    <p><strong>Choosing from the front.</strong> Because J is dominated by the unbounded S term (Section 3), the lowest-J design would have been the S = 25.2 design at 147.5 MPa, 
+      which trades 31 % more stress for lateral stiffness the application does not need. We instead required the chosen design to improve on the original in every objective and to keep a frequency margin (Section 7.2). 
+      A designer who values fatigue margin above all would pick from the low-stress end of the front instead, e.g. a 15-spring, 9-beam design at 56 MPa with S ≈ 1.1, at the cost of a 1,380 mm cut path.</p>
+
   <p><strong>Frequency vs. actuator force.</strong> With a 5 g mirror, the original design's first frequency is only
   about 630 Hz. Reaching 1.5 kHz would need <em>k</em><sub>ax</sub> ≈ 444 N/mm, i.e. about 35 N to push the mirror
   80 µm, roughly three times the actuator's 12 N. Higher frequency targets need a stronger actuator or a lighter mirror;
@@ -685,8 +699,13 @@
         analysis. In the beam model this estimate is within about 0.3 % of a full eigenvalue analysis.</li>
       <li><strong>Cut length is estimated</strong> from the layout (Eq. 3), not measured from the CAD.</li>
       <li><strong>Rigid-ring assumption</strong> in the single-spring model.</li>
-      <li>[Anything else: stiffness-scale calibration of the beam model, limited number of generations, material data
-        not yet checked against a datasheet, ...]</li>
+      <li><strong>Beam-model calibration:</strong> the 1.55/1.47 stiffness scale factors come from a single design. 
+        Because the beam model only chooses starting designs, an error here costs efficiency, not accuracy.</li>
+      <li><strong>Mesh sensitivity:</strong> all production runs used a single mesh size (0.1 mm). For the original design, 
+        the coarse Learning Edition mesh gave kax = 229 N/mm vs. 127 N/mm and σ = 101 vs. 113 MPa. 
+        The peak stress sits on 0.15 mm fillets, which the 0.1 mm mesh resolves with only one or two elements.</li>
+      <li><strong>The beam model ignores connector thickness,</strong> and connector thickness turned out to control kax for the winning family. 
+        Warm-start seeds can therefore have the wrong axial stiffness.</li>
     </ul>
   </div>
 </section>
@@ -695,10 +714,11 @@
 <section id="conclusion">
   <h2><span class="num">9</span> Conclusions &amp; Future Work</h2>
   <ul>
-    <li>We built a fully automated geometry → mesh → Abaqus → score pipeline for a ring flexure and connected it to four
-      optimization methods.</li>
-    <li>[Main result with numbers: the selected design vs. the original.]</li>
-    <li>[Which method worked best and why: e.g. NSGA-II with warm start found N feasible Pareto designs in M simulations.]</li>
+    <li>We built a fully automated geometry → mesh → Abaqus → score pipeline for a ring flexure and connected it to an NSGA-II multi-objective optimizer.</li>
+    <li>The selected nine-spring, single-beam design lowers peak stress from 112.6 to 104 MPa (−8 %), raises S from 1.6 to 12.9 (8×), shortens the EDM cut path from 717 to 295 mm (−59 %) and more than halves the actuator force, while keeping a 6 % frequency margin and a fatigue safety factor of 6.4.</li>
+    <li>NSGA-II with the warm start, the geometry pre-check and single-spring reuse found 182 Pareto-optimal designs with about 1,180 Abaqus runs. 55 % of the proposed designs never needed Abaqus.</li>
+    <li>The front splits into two families: many-beam serpentine springs for the lowest stress, and single-beam springs for high lateral stiffness and short cut paths. Connector thickness turned out to be the key variable for placing a single-beam design inside the narrow axial-stiffness window.</li>
+    <li>The random-search, GA and SLSQP comparisons are implemented but were not run with Abaqus in the time available.</li>
     <li><strong>Next steps:</strong> add tilt load cases and an Abaqus frequency step; measure cut length from the
       geometry; machine and test the selected design to validate the predicted stiffness.</li>
   </ul>
@@ -736,7 +756,7 @@
 py -3.12 -m pipenv run python run.py check --simulation pipeline</code></pre></li>
     <li>Run the main search (results go to <code>results/&lt;run name&gt;/</code>):
       <pre><code>py -3.12 -m pipenv run python run.py nsga2 --name final_nsga2</code></pre></li>
-    <li>Run the comparison methods:
+      <li>Optional: run the comparison methods (implemented, but not run for this report):
       <pre><code>py -3.12 -m pipenv run python run.py random
 py -3.12 -m pipenv run python run.py ga
 py -3.12 -m pipenv run python run.py slsqp</code></pre></li>
@@ -745,7 +765,7 @@ py -3.12 -m pipenv run python run.py slsqp</code></pre></li>
     <li>Make the figures and animation used on this page:
       <pre><code>py -3.12 -m pipenv run python animate_pareto.py --out pareto.mp4
 py -3.12 -m pipenv run python render_design.py --pareto --sheet pareto_designs.png</code></pre></li>
-    <li>Run the verification checks (Tables 4 and 5):
+<li>Run the verification checks (beam-model hand calculations and the single-spring formulas):
       <pre><code>py -3.12 -m pipenv run python beam_model.py
 py -3.12 -m pipenv run python check_one_spring.py</code></pre></li>
   </ol>
@@ -781,10 +801,9 @@ py -3.12 -m pipenv run python check_one_spring.py</code></pre></li>
   <ul class="filelist">
     <li><a href="presentation/final_presentation.pdf">Final presentation (PDF)</a></li>
     <li><a href="presentation/final_presentation.pptx">Final presentation (PowerPoint, with embedded videos)</a></li>
-    <li><a href="[code/MCEN5155_final_project_f26.zip]">Complete source code (zip)</a></li>
-    <li><a href="[code/pareto_designs.csv]">Pareto-optimal designs (CSV)</a></li>
-    <li><a href="[code/all_evaluations.csv]">Every evaluated design (CSV)</a></li>
-    <li><a href="[https://github.com/your-team/your-repo]">GitHub repository (online copy, optional)</a></li>
+    <li><a href="code/MCEN5155_final_project_f26.zip">Complete source code (zip)</a></li>
+    <li><a href="code/pareto_designs.csv">Pareto-optimal designs (CSV)</a></li>
+    <li><a href="code/all_evaluations.csv">Every evaluated design (CSV)</a></li>
   </ul>
 </section>
 
@@ -811,8 +830,6 @@ py -3.12 -m pipenv run python check_one_spring.py</code></pre></li>
       Center, 1988.</li>
     <li id="ref9">P. Virtanen et al., "SciPy 1.0: fundamental algorithms for scientific computing in Python,"
       <em>Nature Methods</em>, vol. 17, pp. 261–272, 2020.</li>
-    <li id="ref10">E. Zitzler, L. Thiele, "Multiobjective evolutionary algorithms: a comparative case study and the
-      strength Pareto approach," <em>IEEE Transactions on Evolutionary Computation</em>, vol. 3, no. 4, pp. 257–271, 1999.</li>
     <li id="ref11">[OpenVCAD: citation / URL from the Matter Assembly Computation Lab.]</li>
     <li id="ref12">Dassault Systèmes, <em>Abaqus 2024 Documentation</em>.</li>
     <li id="ref13">R. G. Budynas, J. K. Nisbett, <em>Shigley's Mechanical Engineering Design</em>, McGraw-Hill
