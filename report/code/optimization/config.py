@@ -183,7 +183,7 @@ MAX_FAILURES_IN_A_ROW = 5      # stop a run when this many simulations in a row 
 # pictures of the Pareto designs. It runs in a separate process, so the optimization never
 # waits for it. "" = do not publish.
 PUBLISH = {
-    "folder": r"C:\Users\patri\OneDrive - UCB-O365\Courses\Fall 2026\MCEN 5155\Final Project\Dashboard_Source",
+    "folder": None,             # set to a folder path to publish the dashboard after every generation (None = off)
     "render_pareto": True,      # make pictures of new Pareto designs (a few seconds each)
 }
 # Stop Windows from sleeping during a run (display=True also keeps the screen on, which

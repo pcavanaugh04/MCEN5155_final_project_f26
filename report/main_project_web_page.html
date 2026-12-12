@@ -96,6 +96,7 @@
 
   <div class="quicklinks">
     <a class="btn" href="presentation/final_presentation.pdf">Presentation slides</a>
+    <a class="btn" href="dashboard/dashboard.html" target="_blank">Interactive results dashboard</a>
     <a class="btn" href="code/">Source code</a>
     <a class="btn" href="#reproduce">How to run it</a>
   </div>
@@ -594,7 +595,8 @@
   <figure class="wide">
     <img src="images/Pareto-dashboard.png" alt="Screenshot of the live optimization dashboard">
     <figcaption><strong>Figure 9.</strong> Live dashboard during a run: Pareto front, selected design details and
-    geometry render.</figcaption>
+    geometry render. A snapshot of the final run is included with this report:
+    <a href="dashboard/dashboard.html" target="_blank">open the interactive dashboard</a>.</figcaption>
   </figure>
 </section>
 
@@ -634,7 +636,17 @@
     </tbody>
   </table>
 
-  <h3>7.1 The Pareto front</h3>
+  <h3>7.2 The Pareto front</h3>
+  <div class="callout note">
+    <strong>Explore the results yourself.</strong> The
+    <a href="dashboard/dashboard.html" target="_blank"><strong>interactive results dashboard</strong></a> holds every
+    design from the final run. Plot any two objectives, results or design variables against each other; click a point
+    to see its parameters, every simulation result, constraint pass/fail and a render of its geometry; and use the
+    slider to replay how the Pareto front developed generation by generation. It opens in any browser straight from
+    this folder, with no Python and no internet connection. Its counts cover every Abaqus run in the results file,
+    so they are slightly higher than the final-run numbers quoted on this page.
+    <div class="quicklinks"><a class="btn" href="dashboard/dashboard.html" target="_blank">Open the interactive dashboard</a></div>
+  </div>
   <figure class="wide">
     <video controls muted loop playsinline preload="metadata" poster="images/finalFront.png">
       <!-- python animate_pareto.py --out ../report/videos/pareto.mp4   (needs ffmpeg; .gif also works as an <img>) -->
@@ -848,6 +860,7 @@ py -3.12 -m pipenv run python render_design.py --pareto --sheet pareto_designs.p
     <li><a href="presentation/final_presentation.pdf">Final presentation (PDF)</a></li>
     <li><a href="presentation/final_presentation.pptx">Final presentation (PowerPoint, with embedded videos)</a></li>
     <li><a href="code/MCEN5155_final_project_f26.zip">Complete source code (zip)</a></li>
+    <li><a href="dashboard/dashboard.html" target="_blank">Interactive results dashboard (opens offline in the browser)</a></li>
     <li><a href="code/pareto_designs.csv">Pareto-optimal designs (CSV)</a></li>
     <li><a href="code/all_evaluations.csv">Every evaluated design (CSV)</a></li>
     <li><a href="https://github.com/pcavanaugh04/MCEN5155_final_project_f26">GitHub Repository</a></li>
