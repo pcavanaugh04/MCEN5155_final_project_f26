@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pareto Monitor</title>
+<!-- Plotly v2.35.2 (MIT license) bundled next to this page so the dashboard works offline. -->
+<script src="plotly.min.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5f6b7a; --line: #dde2e8;
+    --accent: #2f6fde; --good: #1f8a4c; --bad: #c43d3d; --warn: #b7791f; --chip: #eef1f5;
+    --infeasible: #b8c0ca; --front: #e4572e; --newest: #f2a541;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151a; --panel: #1b2027; --ink: #e6e9ee; --muted: #9aa5b3; --line: #2c333d;
+      --accent: #6b9cf0; --good: #4cc380; --bad: #ef6b6b; --warn: #e2a84a; --chip: #252b34;
+      --infeasible: #4a535f; --front: #ff7b54; --newest: #f6b85a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+           padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .counts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 12.5px;
+          color: var(--muted); white-space: nowrap; }
+  .chip b { color: var(--ink); font-weight: 600; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
+  .spacer { flex: 1; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 10px 16px; align-items: end;
+              border-bottom: 1px solid var(--line); background: var(--panel); }
+  .ctl { display: flex; flex-direction: column; gap: 3px; }
+  .ctl > span { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  select, button, input[type=number] { font: inherit; color: var(--ink); background: var(--bg);
+           border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  select { max-width: 260px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  label.check { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 16px; }
+  @media (max-width: 980px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #plotCard { position: relative; min-height: 520px; }
+  #plot { width: 100%; height: 560px; }
+  #empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+           text-align: center; color: var(--muted); padding: 24px; pointer-events: none; }
+  .timeline { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+              padding: 10px 14px; border-top: 1px solid var(--line); }
+  #slider { flex: 1; min-width: 180px; accent-color: var(--accent); }
+  #frameLabel { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 210px; }
+  #details { padding: 14px 16px; align-self: start; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+  #details h2 { font-size: 15px; margin: 0 0 8px; }
+  #details h3 { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em;
+                margin: 14px 0 4px; font-weight: 600; }
+  table.kv { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.kv td { padding: 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.kv td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 12px; font-weight: 600; margin-right: 4px; }
+  .b-good { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+  .b-bad { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .b-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .b-front { background: color-mix(in srgb, var(--front) 18%, transparent); color: var(--front); }
+  .pass { color: var(--good); font-weight: 600; } .fail { color: var(--bad); font-weight: 600; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  #tableCard { grid-column: 1 / -1; overflow: auto; }
+  #tableCard h2 { font-size: 14px; margin: 0; padding: 12px 14px 0; }
+  #tableCard p { margin: 2px 14px 8px; }
+  table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.list th, table.list td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: right;
+                                 white-space: nowrap; font-variant-numeric: tabular-nums; }
+  table.list th { color: var(--muted); font-weight: 600; cursor: pointer; position: sticky; top: 0; background: var(--panel); }
+  table.list tbody tr { cursor: pointer; }
+  table.list tbody tr:hover { background: var(--chip); }
+  table.list tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  #error { display: none; margin: 12px 16px 0; padding: 10px 12px; border-radius: 8px;
+           background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+  .renders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .renders figure { margin: 0; position: relative; background: #eef0f3; border-radius: 8px;   /* light in both themes: the part renders grey */
+                    aspect-ratio: 1 / 1; overflow: hidden; }
+  .renders img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+  .renders figcaption { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #5f6b7a; }
+  .renders .status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                     text-align: center; padding: 8px; font-size: 12px; color: #5f6b7a; }
+  .renders .note { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin: 0; }
+  code { background: var(--chip); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; word-break: break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pareto monitor</h1>
+  <div class="row">
+    <select id="fileSel" title="results file"></select>
+  </div>
+  <div class="counts" id="counts"></div>
+  <div class="spacer"></div>
+  <span class="live"><span class="dot" id="liveDot"></span><span id="liveText">connecting…</span></span>
+</header>
+
+<div class="controls">
+  <div class="ctl"><span>X axis</span>
+    <div class="row"><select id="xSel"></select><select id="xGoal"><option value="min">min</option><option value="max">max</option></select></div></div>
+  <div class="ctl"><span>Y axis</span>
+    <div class="row"><select id="ySel"></select><select id="yGoal"><option value="min">min</option><option value="max">max</option></select></div></div>
+  <div class="ctl"><span>Colour by</span><select id="colorSel"></select></div>
+  <div class="ctl"><span>Method</span><select id="tagSel"></select></div>
+  <div class="ctl"><span>Run</span><select id="runSel"></select></div>
+  <div class="ctl"><span>Show</span>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="showInfeasible" checked> infeasible</label>
+      <label class="check"><input type="checkbox" id="frontFeasible" checked> front from feasible only</label>
+      <label class="check" title="designs outside the current VARIABLES bounds in config.py, e.g. simulated before the bounds were changed"><input type="checkbox" id="showOutside"> outside bounds</label>
+    </div></div>
+</div>
+
+<div id="error"></div>
+
+<main>
+  <section class="card" id="plotCard">
+    <div id="plot"></div>
+    <div id="empty"></div>
+    <div class="timeline">
+      <button id="playBtn" class="primary" title="replay how the front developed">▶ Play</button>
+      <select id="stepSel" title="how far each frame moves">
+        <option value="gen">1 generation / frame</option>
+        <option value="1">1 design / frame</option>
+        <option value="10">10 designs / frame</option>
+        <option value="50">50 designs / frame</option>
+      </select>
+      <select id="speedSel" title="frame time">
+        <option value="900">slow</option><option value="400" selected>normal</option><option value="120">fast</option>
+      </select>
+      <input type="range" id="slider" min="0" max="0" value="0">
+      <span id="frameLabel"></span>
+      <label class="check" title="jump to new designs as they arrive"><input type="checkbox" id="follow" checked> follow live</label>
+    </div>
+  </section>
+
+  <aside class="card" id="details">
+    <div id="detailsHead">
+      <h2>Design details</h2>
+      <p class="muted">Click a design in the plot or the table to see its geometry, parameters and results.</p>
+    </div>
+    <div id="renderBox"></div>
+    <div id="detailsBody"></div>
+  </aside>
+
+  <section class="card" id="tableCard">
+    <h2>Pareto designs at this point</h2>
+    <p class="muted" id="tableNote"></p>
+    <table class="list" id="paretoTable"><thead></thead><tbody></tbody></table>
+  </section>
+</main>
+
+<!-- Published snapshot (publish.py): the data comes from data.js next to this page.
+     When dashboard.py serves the page there is no data.js and this does nothing. -->
+<script src="data.js" onerror="this.remove()"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+// STATIC: opened from a shared folder (publish.py) instead of from dashboard.py
+const STATIC = location.protocol === "file:" || !!window.EMBEDDED_DATA;
+const POLL_MS = STATIC ? 60000 : 3000;
+let DATA = null;          // last payload from /api/data
+let version = "";
+let selected = null;      // selected row index
+let frame = 0;            // number of (filtered) designs shown
+let playing = null;
+let sortCol = null, sortDir = 1;
+
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = v => {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  if (typeof v !== "number") return String(v);
+  const a = Math.abs(v);
+  if (a !== 0 && (a >= 1e5 || a < 1e-3)) return v.toExponential(3);
+  return Number(v.toPrecision(4)).toString();
+};
+
+// ---------- axes: objectives, other results, design variables, order ----------
+function axisOptions() {
+  const meta = DATA.meta, opts = [];
+  const objKeys = new Set(meta.objectives.map(o => o.key));
+  meta.objectives.forEach(o => opts.push({id: "m:" + o.key, label: `${o.name} — ${o.label}`, group: "Objectives", goal: o.goal}));
+  const others = new Set();
+  DATA.rows.forEach(r => Object.keys(r.metrics).forEach(k => { if (!objKeys.has(k)) others.add(k); }));
+  [...others].sort().forEach(k => opts.push({id: "m:" + k, label: k, group: "Other results",
+                                            goal: (meta.constraints.find(c => c.key === k) || {}).min !== undefined && (meta.constraints.find(c => c.key === k) || {}).min !== null ? "max" : "min"}));
+  meta.variables.forEach(v => opts.push({id: "d:" + v.name, label: v.label, group: "Design variables", goal: "min"}));
+  opts.push({id: "o:index", label: "evaluation #", group: "Order", goal: "min"});
+  opts.push({id: "o:generation", label: "generation", group: "Order", goal: "min"});
+  return opts;
+}
+function value(row, id) {
+  const [kind, key] = [id.slice(0, 1), id.slice(2)];
+  if (kind === "m") return row.metrics[key] ?? null;
+  if (kind === "d") return row.design[key] ?? null;
+  if (key === "index") return row.index;
+  if (key === "generation") return row.generation;
+  return null;
+}
+function fillSelect(sel, opts, keep) {
+  const prev = keep ?? sel.value;
+  sel.innerHTML = "";
+  const groups = {};
+  opts.forEach(o => { (groups[o.group] ||= []).push(o); });
+  for (const [g, list] of Object.entries(groups)) {
+    const og = document.createElement("optgroup"); og.label = g;
+    list.forEach(o => { const op = document.createElement("option"); op.value = o.id; op.textContent = o.label; og.appendChild(op); });
+    sel.appendChild(og);
+  }
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+function plainSelect(sel, items, keep) {
+  const prev = keep ?? sel.value;
+  sel.innerHTML = items.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+  if (items.some(([v]) => v === prev)) sel.value = prev;
+}
+
+// ---------- filtering and Pareto logic ----------
+function filtered() {
+  const tag = $("tagSel").value, run = $("runSel").value, outside = $("showOutside").checked;
+  return DATA.rows.filter(r => (tag === "all" || r.tag === tag || r.is_reference) && (run === "all" || r.run_id === run)
+                               && (outside || r.on_grid || r.is_reference));
+}
+function dominatedMask(points) {          // points: arrays, smaller is better
+  const n = points.length, dom = new Array(n).fill(false);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n && !dom[i]; j++) {
+      if (i === j) continue;
+      let allLe = true, anyLt = false;
+      for (let k = 0; k < points[i].length; k++) {
+        if (points[j][k] > points[i][k]) { allLe = false; break; }
+        if (points[j][k] < points[i][k]) anyLt = true;
+      }
+      if (allLe && anyLt) dom[i] = true;
+    }
+  }
+  return dom;
+}
+function frameBoundaries(rows) {         // frame sizes that end each generation (or run)
+  const ends = [];
+  for (let i = 0; i < rows.length; i++) {
+    const a = rows[i], b = rows[i + 1];
+    if (!b || b.generation !== a.generation || b.run_id !== a.run_id) ends.push(i + 1);
+  }
+  return ends;
+}
+
+// ---------- rendering ----------
+function render() {
+  if (!DATA || !DATA.rows) return;
+  const rows = filtered();
+  const n = rows.length;
+  const slider = $("slider");
+  slider.max = n;
+  frame = Math.min(frame, n);
+  slider.value = frame;
+  const shown = rows.slice(0, frame);
+  const xId = $("xSel").value, yId = $("ySel").value, cId = $("colorSel").value;
+  const xGoal = $("xGoal").value, yGoal = $("yGoal").value;
+  const has = r => value(r, xId) !== null && value(r, yId) !== null;
+  const ok = shown.filter(r => r.status === "ok" && has(r));
+  const feas = ok.filter(r => r.feasible && r.on_grid);
+  const infeas = ok.filter(r => !(r.feasible && r.on_grid));
+
+  // full (N-objective) Pareto set, from the optimizer's own F values
+  const pool = feas.filter(r => r.F && r.F.every(v => v !== null));
+  const domN = dominatedMask(pool.map(r => r.F));
+  const paretoN = pool.filter((r, i) => !domN[i]);
+  const paretoSet = new Set(paretoN.map(r => r.index));
+
+  // 2-D front for the chosen axes
+  const frontPool = $("frontFeasible").checked ? feas : ok;
+  const sx = xGoal === "min" ? 1 : -1, sy = yGoal === "min" ? 1 : -1;
+  const dom2 = dominatedMask(frontPool.map(r => [sx * value(r, xId), sy * value(r, yId)]));
+  const front2 = frontPool.filter((r, i) => !dom2[i]).sort((a, b) => value(a, xId) - value(b, xId));
+
+  // newest designs in this frame (the latest generation, or the last step)
+  const last = shown[shown.length - 1];
+  let newest = [];
+  if (last) {
+    if (last.generation !== null && last.generation !== undefined)
+      newest = ok.filter(r => r.generation === last.generation && r.run_id === last.run_id);
+    else newest = ok.slice(-Math.max(1, Number($("stepSel").value) || 1));
+  }
+
+  // colour values
+  let cvals, cbar = {title: {text: $("colorSel").selectedOptions[0]?.textContent || ""}}, cscale = "Viridis";
+  if (cId === "o:tag") {
+    const tags = [...new Set(DATA.rows.map(r => r.tag))];
+    cvals = feas.map(r => tags.indexOf(r.tag));
+    cbar = {tickvals: tags.map((_, i) => i), ticktext: tags, title: {text: "method"}};
+    cscale = [[0, "#2f6fde"], [0.5, "#1f8a4c"], [1, "#b7791f"]];
+  } else {
+    cvals = feas.map(r => value(r, cId));
+  }
+  // fixed colour range over the whole (filtered) file, so colours don't shift during playback
+  let crange = {};
+  if (cId !== "o:tag") {
+    const all = rows.map(r => value(r, cId)).filter(v => v !== null && v !== undefined);
+    if (all.length) crange = {cmin: Math.min(...all), cmax: Math.max(...all)};
+  }
+
+  const ink = css("--ink"), muted = css("--muted"), grid = css("--line");
+  const hover = r => `#${r.index} · ${r.tag}${r.generation != null ? " · gen " + r.generation : ""}<br>` +
+    DATA.meta.variables.map(v => `${v.name} = ${r.design[v.name]}`).join("<br>") +
+    `<br>${$("xSel").selectedOptions[0].textContent.split(" — ")[0]} = ${fmt(value(r, xId))}` +
+    `<br>${$("ySel").selectedOptions[0].textContent.split(" — ")[0]} = ${fmt(value(r, yId))}<extra></extra>`;
+  const traces = [];
+  if ($("showInfeasible").checked) traces.push({
+    name: "infeasible", type: "scattergl", mode: "markers", x: infeas.map(r => value(r, xId)), y: infeas.map(r => value(r, yId)),
+    customdata: infeas.map(r => r.index), hovertemplate: infeas.map(hover),
+    marker: {color: css("--infeasible"), size: 6, opacity: 0.55}});
+  traces.push({
+    name: "feasible", type: "scattergl", mode: "markers", x: feas.map(r => value(r, xId)), y: feas.map(r => value(r, yId)),
+    customdata: feas.map(r => r.index), hovertemplate: feas.map(hover),
+    marker: {color: cvals, colorscale: cscale, showscale: feas.length > 0, size: 8, opacity: 0.9, ...crange,
+             colorbar: Object.assign({thickness: 12, len: 0.8, outlinewidth: 0, tickfont: {color: muted}}, cbar)}});
+  traces.push({
+    name: "2-D front", type: "scatter", mode: "lines", x: front2.map(r => value(r, xId)), y: front2.map(r => value(r, yId)),
+    line: {color: css("--front"), width: 2, shape: xGoal === "min" ? "hv" : "vh"}, hoverinfo: "skip"});
+  const pN = paretoN.filter(has);
+  traces.push({
+    name: "Pareto set (all objectives)", type: "scatter", mode: "markers", x: pN.map(r => value(r, xId)), y: pN.map(r => value(r, yId)),
+    customdata: pN.map(r => r.index), hovertemplate: pN.map(hover),
+    marker: {color: "rgba(0,0,0,0)", size: 13, line: {color: css("--front"), width: 2}}});
+  traces.push({
+    name: "newest", type: "scatter", mode: "markers", x: newest.map(r => value(r, xId)), y: newest.map(r => value(r, yId)),
+    customdata: newest.map(r => r.index), hovertemplate: newest.map(hover),
+    marker: {color: "rgba(0,0,0,0)", size: 10, line: {color: css("--newest"), width: 2}}});
+  const ref = DATA.rows.find(r => r.is_reference && has(r));
+  if (ref) traces.push({
+    name: "current design", type: "scatter", mode: "markers", x: [value(ref, xId)], y: [value(ref, yId)],
+    customdata: [ref.index], hovertemplate: [hover(ref)], marker: {symbol: "star", size: 16, color: "#d62828", line: {color: "#fff", width: 1}}});
+  const sel = DATA.rows[selected];
+  if (sel && has(sel)) traces.push({
+    name: "selected", type: "scatter", mode: "markers", x: [value(sel, xId)], y: [value(sel, yId)], hoverinfo: "skip",
+    marker: {color: "rgba(0,0,0,0)", size: 20, line: {color: css("--accent"), width: 3}}});
+
+  const axis = (id, goal) => ({
+    title: {text: `${$(id).selectedOptions[0].textContent} (${goal === "min" ? "lower" : "higher"} is better)`, font: {color: ink, size: 13}},
+    gridcolor: grid, zerolinecolor: grid, color: muted});
+  Plotly.react("plot", traces, {
+    uirevision: xId + "|" + yId + "|" + $("fileSel").value,
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+    margin: {l: 70, r: 20, t: 30, b: 60}, font: {color: ink},
+    xaxis: axis("xSel", xGoal), yaxis: axis("ySel", yGoal),
+    legend: {orientation: "h", y: 1.07, x: 0, font: {color: muted, size: 12}},
+    hoverlabel: {font: {size: 12}}, clickmode: "event"
+  }, {responsive: true, displaylogo: false,
+      toImageButtonOptions: {format: "png", filename: "pareto_frame", scale: 2}});
+
+  // header counts (designs passing the filters), frame label, empty message
+  const all = rows;
+  const hiddenOutside = $("showOutside").checked ? 0 : DATA.rows.filter(r => !r.on_grid && !r.is_reference).length;
+  const c = s => all.filter(r => r.status === s).length;
+  $("counts").innerHTML = [
+    ["designs", all.length], ["simulated ok", c("ok")], ["feasible", all.filter(r => r.feasible).length],
+    ["geometry rejected", c("invalid_geometry")], ["mesh failed", c("mesh_failed")], ["failed", c("failed")],
+    ["Pareto now", paretoN.length]].concat(hiddenOutside ? [["hidden (outside bounds)", hiddenOutside]] : [])
+    .map(([t, v]) => `<span class="chip">${t} <b>${v}</b></span>`).join("");
+  const genTxt = last && last.generation != null ? ` · generation ${last.generation}` : "";
+  $("frameLabel").textContent = `${frame} of ${n} designs${genTxt}`;
+  const empty = $("empty");
+  let msg = "";
+  if (!n) msg = DATA.message || "No designs yet.";
+  else if (!ok.length) msg = "No simulated designs with values on these axes yet.";
+  else if (!feas.length && $("frontFeasible").checked)
+    msg = "No feasible designs yet, so there is no front.<br>Untick “front from feasible only” to see the front of all simulated designs.";
+  empty.innerHTML = msg; empty.style.display = msg ? "flex" : "none";
+  if (!DATA.info?.scaled && n) showError("The current design is not in this file, so objectives are not scaled (raw values).", true);
+
+  renderTable(paretoN);
+  renderDetails();
+}
+
+function renderTable(pareto) {
+  const meta = DATA.meta;
+  const cols = [{t: "#", f: r => r.index}, {t: "gen", f: r => r.generation}]
+    .concat(meta.variables.map(v => ({t: v.name, f: r => r.design[v.name]})))
+    .concat(meta.objectives.map(o => ({t: `${o.name} (${o.goal})`, f: r => r.metrics[o.key]})));
+  let rows = pareto.slice();
+  if (sortCol !== null && cols[sortCol]) rows.sort((a, b) => sortDir * ((cols[sortCol].f(a) ?? -Infinity) - (cols[sortCol].f(b) ?? -Infinity)));
+  const thead = $("paretoTable").tHead, tbody = $("paretoTable").tBodies[0];
+  thead.innerHTML = "<tr>" + cols.map((c, i) => `<th data-i="${i}">${c.t}${sortCol === i ? (sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "</tr>";
+  tbody.innerHTML = rows.map(r => `<tr data-i="${r.index}" class="${r.index === selected ? "sel" : ""}">` +
+    cols.map(c => `<td>${fmt(c.f(r))}</td>`).join("") + "</tr>").join("");
+  $("tableNote").textContent = pareto.length
+    ? `${pareto.length} feasible designs that no other design beats on every objective (the front NSGA-II is building). Click a row to inspect; click a header to sort.`
+    : "No feasible designs yet.";
+}
+
+// Geometry pictures (rendered by VCAD on the server the first time, then cached in renders/).
+// Only rebuilt when the selected design changes, so live updates do not reload them.
+function updateRenders(r) {
+  const box = $("renderBox");
+  const key = JSON.stringify(r.design);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  if (r.status === "invalid_geometry") {
+    box.innerHTML = `<div class="renders"><p class="note">Rejected by the geometry check, so there is no geometry to show.</p></div>`;
+    return;
+  }
+  const views = [["ring", "whole flexure"], ["spring", "one spring"]];
+  const published = STATIC ? (DATA.renders || {})[r.key] : null;   // snapshot: only published pictures
+  if (STATIC && !published) {
+    box.innerHTML = `<div class="renders"><p class="note">No picture in this snapshot: pictures are published for
+      the Pareto designs and the current design.</p></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="renders">` + views.map(([view, caption]) => `
+      <figure data-view="${view}"><div class="status">${STATIC ? "Loading…" : "Rendering…<br>(a few seconds the first time)"}</div>
+        <figcaption>${caption}</figcaption></figure>`).join("") + `</div>`;
+  views.forEach(([view]) => {
+    const url = STATIC ? published[view] : `/api/render?view=${view}&design=${encodeURIComponent(key)}`;
+    const figure = box.querySelector(`figure[data-view="${view}"]`);
+    const img = new Image();
+    img.alt = `${view} view of design #${r.index}`;
+    img.title = "Open full size";
+    img.onload = () => {
+      if (box.dataset.key !== key) return;            // another design was selected meanwhile
+      figure.querySelector(".status")?.remove();
+      figure.prepend(img);
+      img.onclick = () => window.open(url, "_blank");
+    };
+    img.onerror = async () => {
+      if (box.dataset.key !== key) return;
+      let reason = STATIC ? "the picture has not synced yet" : "could not render";
+      if (!STATIC) { try { reason = await (await fetch(url)).text(); } catch (e) {} }
+      const status = figure.querySelector(".status");
+      if (status) status.textContent = `No picture: ${reason}`;
+    };
+    img.src = url;
+  });
+}
+
+function renderDetails() {
+  const r = DATA.rows[selected];
+  if (!r) return;
+  const meta = DATA.meta;
+  const rows = filtered().slice(0, frame);
+  const pool = rows.filter(x => x.status === "ok" && x.feasible && x.on_grid && x.F);
+  const dom = dominatedMask(pool.map(x => x.F));
+  const onFront = pool.some((x, i) => x.index === r.index && !dom[i]);
+  const badges = [
+    r.status === "ok" ? `<span class="badge b-good">simulated</span>` : `<span class="badge b-bad">${r.status}</span>`,
+    r.status === "ok" ? (r.feasible ? `<span class="badge b-good">feasible</span>` : `<span class="badge b-warn">infeasible</span>`) : "",
+    onFront ? `<span class="badge b-front">on Pareto front</span>` : "",
+    r.is_reference ? `<span class="badge b-warn">current design</span>` : ""].join("");
+  const vars = meta.variables.map(v => `<tr><td>${v.label}</td><td>${r.design[v.name]}</td></tr>`).join("");
+  const objs = meta.objectives.map(o => `<tr><td>${o.name} <span class="muted">(${o.goal}) ${o.label}</span></td><td>${fmt(r.metrics[o.key])}</td></tr>`).join("");
+  const cons = meta.constraints.map((c, i) => {
+    const g = r.G?.[i], lim = c.max !== null && c.max !== undefined ? `≤ ${c.max}` : `≥ ${c.min}`;
+    const res = g === null || g === undefined ? "" : (g <= 0 ? `<span class="pass">PASS</span>` : `<span class="fail">FAIL</span>`);
+    return `<tr><td>${c.key} <span class="muted">${lim}</span></td><td>${fmt(r.metrics[c.key])} ${res}</td></tr>`;
+  }).join("");
+  const shown = new Set(meta.objectives.map(o => o.key).concat(meta.constraints.map(c => c.key)));
+  const other = Object.entries(r.metrics).filter(([k]) => !shown.has(k)).map(([k, v]) => `<tr><td>${k}</td><td>${fmt(v)}</td></tr>`).join("");
+  const info = [["method", r.tag], ["run", r.run_id], ["generation", r.generation ?? "–"], ["evaluation #", r.index],
+                ["simulated at", r.time], ["simulation time", r.seconds != null ? r.seconds + " s" : "–"]]
+    .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  $("detailsHead").innerHTML = `<h2>Design #${r.index}</h2><div>${badges}</div>`;
+  updateRenders(r);
+  $("detailsBody").innerHTML = `
+    <h3>Design parameters</h3><table class="kv">${vars}</table>
+    ${r.status === "ok" ? `<h3>Objectives</h3><table class="kv">${objs}</table><h3>Constraints</h3><table class="kv">${cons}</table>` : ""}
+    ${r.error ? `<h3>Error</h3><p class="muted">${r.error.replace(/</g, "&lt;")}</p>` : ""}
+    ${other ? `<details><summary>Other results</summary><table class="kv">${other}</table></details>` : ""}
+    <details><summary>Run info</summary><table class="kv">${info}</table></details>
+    <div class="btns"><button id="copyPy">Copy as DesignParams</button><button id="copyJson">Copy JSON</button></div>`;
+  const d = r.design;
+  $("copyPy").onclick = () => copy(`DesignParams(n_beams=${d.n_beams}, beam_thickness=${d.beam_thickness}, n_springs=${d.n_springs}, beam_arc_length=${d.beam_arc_length}, connector_thickness=${d.connector_thickness})`, "copyPy");
+  $("copyJson").onclick = () => copy(JSON.stringify(d), "copyJson");
+}
+function copy(text, id) {
+  navigator.clipboard?.writeText(text).then(() => { const b = $(id), t = b.textContent; b.textContent = "Copied"; setTimeout(() => b.textContent = t, 1200); });
+}
+function showError(text, soft) {
+  const e = $("error"); e.style.display = text ? "block" : "none"; e.innerHTML = text || "";
+  e.style.opacity = soft ? 0.85 : 1;
+}
+
+// ---------- data loading ----------
+function setupControls(first) {
+  const opts = axisOptions(), meta = DATA.meta;
+  fillSelect($("xSel"), opts, first ? "m:" + meta.objectives[0]?.key : undefined);
+  fillSelect($("ySel"), opts, first ? "m:" + (meta.objectives[1] || meta.objectives[0])?.key : undefined);
+  fillSelect($("colorSel"), [{id: "o:generation", label: "generation", group: "Order"}, {id: "o:index", label: "evaluation #", group: "Order"},
+                             {id: "o:tag", label: "method", group: "Order"}].concat(opts.filter(o => o.group !== "Order")),
+             first ? "o:generation" : undefined);
+  if (first) { syncGoal("x"); syncGoal("y"); }
+  plainSelect($("tagSel"), [["all", "all methods"]].concat([...new Set(DATA.rows.map(r => r.tag))].filter(t => t !== "reference").map(t => [t, t])));
+  const runs = [...new Set(DATA.rows.map(r => r.run_id))];
+  plainSelect($("runSel"), [["all", "all runs"]].concat(runs.map(r => [r, r])));
+  plainSelect($("fileSel"), DATA.files.map(f => [f, f]), DATA.file);
+}
+function syncGoal(axis) {
+  const o = axisOptions().find(o => o.id === $(axis + "Sel").value);
+  if (o) $(axis + "Goal").value = o.goal;
+}
+let setupDone = false;
+// Snapshot mode: (re)load data.js with a script tag (pages opened from a file may not fetch).
+let staticLoads = 0;
+function loadStatic() {
+  if (staticLoads++ === 0 && window.EMBEDDED_DATA) return Promise.resolve(window.EMBEDDED_DATA);
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `data.js?t=${Date.now()}`;
+    script.onload = () => {
+      script.remove();
+      const data = window.EMBEDDED_DATA;
+      if (!data) reject(new Error("data.js is empty"));
+      else resolve(data.version === version ? {unchanged: true, version, published: data.published} : data);
+    };
+    script.onerror = () => { script.remove(); reject(new Error("data.js not found")); };
+    document.head.appendChild(script);
+  });
+}
+
+async function poll() {
+  try {
+    const file = $("fileSel").value || "";
+    const body = STATIC ? await loadStatic() : await (await fetch(
+      `/api/data?file=${encodeURIComponent(file)}&version=${encodeURIComponent(version)}`)).json();
+    if (body.error) throw new Error(body.error);
+    $("liveDot").classList.add("on");
+    $("liveText").textContent = STATIC
+      ? `snapshot published ${(body.published || DATA?.published || "?").slice(5, 16)} · checked ${new Date().toLocaleTimeString()}`
+      : `live · checked ${new Date().toLocaleTimeString()}`;
+    if (!body.unchanged) {
+      const oldTotal = DATA ? filtered().length : 0;
+      const atEnd = !DATA || frame >= oldTotal;
+      DATA = body; version = body.version;
+      showError("");
+      if (!DATA.meta) {                    // no results file yet: show the waiting message
+        plainSelect($("fileSel"), [["", "no results file yet"]]);
+        const empty = $("empty");
+        empty.innerHTML = DATA.message || "Waiting for results…"; empty.style.display = "flex";
+        setTimeout(poll, POLL_MS);
+        return;
+      }
+      setupControls(!setupDone); setupDone = true;
+      if (($("follow").checked && atEnd && !playing) || frame === 0) frame = filtered().length;
+      render();
+    }
+  } catch (err) {
+    $("liveDot").classList.remove("on");
+    $("liveText").textContent = "not connected";
+    showError(STATIC
+      ? `Could not load data.js next to this page (${err.message}). Is the shared folder synced?`
+      : `Could not load data: ${err.message}. Is dashboard.py still running?`);
+  }
+  setTimeout(poll, POLL_MS);
+}
+
+// ---------- playback ----------
+function nextFrame() {
+  const rows = filtered(), step = $("stepSel").value;
+  if (step === "gen") return frameBoundaries(rows).find(e => e > frame) ?? rows.length;
+  return Math.min(rows.length, frame + Number(step));
+}
+function stop() { clearTimeout(playing); playing = null; $("playBtn").textContent = "▶ Play"; }
+function tick() {
+  const n = filtered().length;
+  if (frame >= n) { stop(); return; }
+  frame = nextFrame(); render();
+  playing = setTimeout(tick, Number($("speedSel").value));
+}
+$("playBtn").onclick = () => {
+  if (playing) { stop(); return; }
+  $("follow").checked = false;
+  if (frame >= filtered().length) frame = 0;
+  $("playBtn").textContent = "❚❚ Pause";
+  playing = setTimeout(tick, 50);
+};
+$("slider").oninput = e => { stop(); frame = Number(e.target.value); $("follow").checked = frame >= filtered().length; render(); };
+$("follow").onchange = () => { if ($("follow").checked) { stop(); frame = filtered().length; render(); } };
+
+["colorSel", "tagSel", "runSel", "showInfeasible", "frontFeasible", "showOutside", "xGoal", "yGoal"].forEach(id => $(id).onchange = () => {
+  if (id === "tagSel" || id === "runSel" || id === "showOutside") frame = filtered().length;
+  render();
+});
+$("xSel").onchange = () => { syncGoal("x"); render(); };
+$("ySel").onchange = () => { syncGoal("y"); render(); };
+$("fileSel").onchange = () => { version = ""; setupDone = false; stop(); frame = 0; selected = null; poll(); };
+$("paretoTable").addEventListener("click", e => {
+  const th = e.target.closest("th");
+  if (th) { const i = Number(th.dataset.i); sortDir = sortCol === i ? -sortDir : 1; sortCol = i; render(); return; }
+  const tr = e.target.closest("tbody tr");
+  if (tr) { selected = Number(tr.dataset.i); render(); }
+});
+function attachClick() {
+  const plot = $("plot");
+  if (!plot.on) { setTimeout(attachClick, 200); return; }
+  plot.on("plotly_click", ev => {
+    const p = ev.points?.[0];
+    if (p && p.customdata !== undefined) { selected = Number(p.customdata); render(); }
+  });
+}
+function start() {
+  if (!window.Plotly) { setTimeout(start, 100); return; }
+  const hidden = {visible: false};
+  Plotly.newPlot("plot", [], {paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", xaxis: hidden, yaxis: hidden},
+                 {responsive: true, displaylogo: false});
+  attachClick();
+  poll();
+}
+start();
+</script>
+</body>
+</html>
